@@ -1021,26 +1021,6 @@ private function attachHistoryApproval(Absensi $record): void
             $jamPulangRencana = $request->jam_pulang_rencana;
 
             
-            if ($status !== 'lembur' && $submissionType !== 'izin_pulang_cepat') {
-                $absenceDate = $allowPast
-                    ? Carbon::parse($request->start_date, 'Asia/Jakarta')->toDateString()
-                    : Carbon::today('Asia/Jakarta')->toDateString();
-                $hasCheckInToday = Absensi::where('user_id', $user->id)
-                    ->whereDate('check_in_at', $absenceDate)
-                    ->where('status', 'hadir')
-                    ->exists();
-
-                if ($hasCheckInToday) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => $allowPast
-                            ? 'Anda tidak bisa mengajukan izin atau sakit karena sudah ada absensi hadir pada tanggal tersebut.'
-                            : 'Anda tidak bisa mengajukan izin atau cuti karena Anda sudah melakukan absen masuk hari ini.'
-                    ], 422);
-                }
-            }
-
-            
             $cutiConfig = [
                 'cuti_tahunan'    => ['maxDays' => 12,  'potongJatah' => true,  'gratisHari' => 0],
                 'cuti_melahirkan' => ['maxDays' => 90,  'potongJatah' => false, 'gratisHari' => 0],
@@ -1096,6 +1076,34 @@ private function attachHistoryApproval(Absensi $record): void
             if ($totalDays > $maxDays) {
                 DB::rollBack();
                 return response()->json(['success' => false, 'message' => "Pengajuan {$submissionType} maksimal {$maxDays} hari."], 422);
+            }
+
+            if ($status !== 'lembur' && $submissionType !== 'izin_pulang_cepat') {
+                $requestedDates = array_map(
+                    fn (Carbon $date) => $date->toDateString(),
+                    $validDates
+                );
+                $attendanceOnLeaveDate = Absensi::where('user_id', $user->id)
+                    ->where('status', 'hadir')
+                    ->where(function ($query) use ($requestedDates) {
+                        foreach ($requestedDates as $date) {
+                            $query->orWhereDate('check_in_at', $date);
+                        }
+                    })
+                    ->orderBy('check_in_at')
+                    ->first();
+
+                if ($attendanceOnLeaveDate) {
+                    DB::rollBack();
+                    $conflictDate = Carbon::parse($attendanceOnLeaveDate->check_in_at, 'Asia/Jakarta')->format('d/m/Y');
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => $allowPast
+                            ? "Anda tidak bisa mengajukan izin atau sakit karena sudah ada absensi hadir pada tanggal {$conflictDate}."
+                            : "Anda tidak bisa mengajukan izin atau cuti karena sudah ada absensi masuk pada tanggal {$conflictDate}.",
+                    ], 422);
+                }
             }
 
             

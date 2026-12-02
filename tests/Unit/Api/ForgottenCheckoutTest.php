@@ -536,6 +536,76 @@ it('allows an organic employee to submit a half-day request after checking in', 
     $this->assertTrue(Storage::disk('public')->exists($attendance->fresh()->file_bukti));
 });
 
+it('allows a future leave request when the employee checked in today', function () {
+    $user = User::factory()->create([
+        'work_location' => 'office',
+        'employment_type' => 'organik',
+        'sisa_cuti' => 10,
+    ]);
+    Sanctum::actingAs($user);
+    createAttendanceWithoutCheckout($user, Carbon::parse('2026-11-04 08:00:00', 'Asia/Jakarta'));
+
+    $this->postJson('/api/v1/absensi/izin', [
+        'status' => 'izin',
+        'catatan_admin' => 'cuti_tahunan',
+        'start_date' => '2026-11-06',
+        'end_date' => '2026-11-06',
+        'keterangan_izin_sakit' => 'Mengajukan cuti untuk tanggal mendatang.',
+        'file_bukti' => UploadedFile::fake()->image('bukti-cuti.jpg'),
+    ])
+        ->assertCreated()
+        ->assertJsonPath('data.status_approval', 'pending')
+        ->assertJsonPath('data.submission_type', 'cuti_tahunan');
+
+    $this->assertDatabaseCount('absensis', 2);
+});
+
+it('rejects a leave request when attendance exists on one of its dates', function () {
+    $user = User::factory()->create([
+        'work_location' => 'office',
+        'employment_type' => 'organik',
+        'sisa_cuti' => 10,
+    ]);
+    Sanctum::actingAs($user);
+    createAttendanceWithoutCheckout($user, Carbon::parse('2026-11-06 08:00:00', 'Asia/Jakarta'));
+
+    $this->postJson('/api/v1/absensi/izin', [
+        'status' => 'izin',
+        'catatan_admin' => 'cuti_tahunan',
+        'start_date' => '2026-11-06',
+        'end_date' => '2026-11-06',
+        'keterangan_izin_sakit' => 'Mengajukan cuti pada tanggal yang sama dengan absensi.',
+        'file_bukti' => UploadedFile::fake()->image('bukti-cuti.jpg'),
+    ])
+        ->assertUnprocessable()
+        ->assertJsonPath('message', 'Anda tidak bisa mengajukan izin atau cuti karena sudah ada absensi masuk pada tanggal 06/11/2026.');
+
+    $this->assertDatabaseCount('absensis', 1);
+});
+
+it('checks all effective dates in a multi-day leave request for attendance', function () {
+    $user = User::factory()->create([
+        'work_location' => 'office',
+        'employment_type' => 'organik',
+        'sisa_cuti' => 10,
+    ]);
+    Sanctum::actingAs($user);
+    createAttendanceWithoutCheckout($user, Carbon::parse('2026-11-09 08:00:00', 'Asia/Jakarta'));
+
+    $this->postJson('/api/v1/absensi/izin', [
+        'status' => 'izin',
+        'catatan_admin' => 'cuti_tahunan',
+        'start_date' => '2026-11-06',
+        'end_date' => '2026-11-09',
+        'keterangan_izin_sakit' => 'Mengajukan cuti beberapa hari.',
+        'file_bukti' => UploadedFile::fake()->image('bukti-cuti.jpg'),
+    ])
+        ->assertUnprocessable()
+        ->assertJsonPath('message', 'Anda tidak bisa mengajukan izin atau cuti karena sudah ada absensi masuk pada tanggal 09/11/2026.');
+
+    $this->assertDatabaseCount('absensis', 1);
+});
+
 it('requires valid evidence for both checkout correction types without changing attendance on failure', function () {
     $user = User::factory()->create(['work_location' => 'office']);
     Sanctum::actingAs($user);
