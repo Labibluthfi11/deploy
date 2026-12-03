@@ -13,6 +13,18 @@ use App\Models\ActivityLog;
 
 class IzinKeluarApiController extends Controller
 {
+    public function activeIzin()
+    {
+        $active = IzinKeluar::where('user_id', Auth::id())
+            ->where('status_izin', 'berjalan')
+            ->exists();
+
+        return response()->json([
+            'success' => true,
+            'data' => ['active' => $active],
+        ]);
+    }
+
     public function startIzin(Request $request)
     {
         $request->validate([

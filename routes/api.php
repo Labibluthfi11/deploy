@@ -88,6 +88,7 @@ Route::middleware('throttle:api')->prefix('v1')->group(function () {
             Route::post('/absensi/scheduled-lembur', [ScheduledLemburController::class, 'store']);
             
             // IZIN KELUAR API
+            Route::get('/izin-keluar/active', [\App\Http\Controllers\Api\IzinKeluarApiController::class, 'activeIzin']);
             Route::post('/izin-keluar/start', [\App\Http\Controllers\Api\IzinKeluarApiController::class, 'startIzin']);
             Route::post('/izin-keluar/end', [\App\Http\Controllers\Api\IzinKeluarApiController::class, 'endIzin']);
         });
