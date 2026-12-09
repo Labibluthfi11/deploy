@@ -15,6 +15,7 @@ use App\Exports\BulkDetailExport;
 use App\Exports\BulkSimpleExport;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use App\Models\ActivityLog;
 use Illuminate\Support\Facades\Auth;
 use App\Services\AttendanceWorkRules;
@@ -448,7 +449,29 @@ class AbsensiAdminController extends Controller
             ];
         }
 
-        return view('admin.absensi.user', compact('user', 'absensi', 'absensiStats', 'weeklySummary'));
+        $refundableAbsenceDeductions = collect();
+        if (
+            $user->employment_type === 'organik'
+            && Schema::hasTable('absence_leave_deductions')
+            && Schema::hasColumn('absence_leave_deductions', 'refunded_at')
+        ) {
+            $refundableAbsenceDeductions = DB::table('absence_leave_deductions')
+                ->where('user_id', $user->id)
+                ->where('reason', 'absent')
+                ->where('deducted_days', '>', 0)
+                ->whereYear('absence_date', (int) ($user->tahun_cuti ?? now()->year))
+                ->whereNull('refunded_at')
+                ->orderByDesc('absence_date')
+                ->get();
+        }
+
+        return view('admin.absensi.user', compact(
+            'user',
+            'absensi',
+            'absensiStats',
+            'weeklySummary',
+            'refundableAbsenceDeductions',
+        ));
     }
 
     public function recap(Request $request)

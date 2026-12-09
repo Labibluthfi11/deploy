@@ -17,6 +17,31 @@ class LeaveBalanceController extends Controller
         $this->ensureCanManageBalance();
         $this->ensureOrganicEmployee($user);
 
+        if ($request->input('operation') === 'refund_absence') {
+            $validated = $request->validate([
+                'operation' => ['required', 'in:refund_absence'],
+                'deduction_id' => ['required', 'integer', 'min:1'],
+                'balance_already_restored' => ['nullable', 'boolean'],
+            ]);
+
+            $refundedDays = app(\App\Services\AbsenceLeaveRefundService::class)
+                ->refundFromAdmin(
+                    $user->id,
+                    (int) $validated['deduction_id'],
+                    (bool) ($validated['balance_already_restored'] ?? false),
+                );
+
+            if ($refundedDays < 1) {
+                throw ValidationException::withMessages([
+                    'deduction_id' => 'Potongan ini tidak ditemukan, sudah diproses, atau tidak sesuai tahun saldo cuti.',
+                ]);
+            }
+
+            return redirect()
+                ->route('admin.absensi.user', $user)
+                ->with('success', "Refund potongan cuti {$refundedDays} hari berhasil diproses.");
+        }
+
         $validated = $request->validate([
             'operation' => ['required', 'in:add,subtract'],
             'days' => ['required', 'integer', 'between:1,365'],

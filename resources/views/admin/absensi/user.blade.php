@@ -233,6 +233,9 @@
                                 <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">
                                     {{ $user->name }} · Saldo saat ini {{ $user->sisa_cuti ?? 0 }} hari
                                 </p>
+                                <p class="mt-2 text-sm text-amber-700 dark:text-amber-300">
+                                    Pengajuan lupa absen yang disetujui di sistem direfund otomatis. Untuk koreksi manual, pilih tanggal potongan; jangan gunakan Tambah cuti untuk refund.
+                                </p>
                             </div>
                             <button type="button" data-close-leave-balance-modal aria-label="Tutup"
                                 class="rounded-lg p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700 dark:hover:text-gray-200">
@@ -250,29 +253,61 @@
                                     class="w-full rounded-lg border-gray-300 bg-white text-gray-900 shadow-sm focus:border-teal-500 focus:ring-teal-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
                                     <option value="add" {{ old('operation') === 'add' ? 'selected' : '' }}>Tambah cuti</option>
                                     <option value="subtract" {{ old('operation') === 'subtract' ? 'selected' : '' }}>Kurangi cuti</option>
+                                    @if ($refundableAbsenceDeductions->isNotEmpty())
+                                        <option value="refund_absence" {{ old('operation') === 'refund_absence' ? 'selected' : '' }}>Refund potongan karena lupa absen</option>
+                                    @endif
                                 </select>
                                 @error('operation')
                                     <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
                                 @enderror
                             </div>
 
-                            <div>
-                                <label for="leaveDays" class="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">Jumlah hari</label>
-                                <input id="leaveDays" name="days" type="number" min="1" max="365" step="1" required
-                                    value="{{ old('days') }}"
-                                    class="w-full rounded-lg border-gray-300 bg-white text-gray-900 shadow-sm focus:border-teal-500 focus:ring-teal-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-                                @error('days')
-                                    <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                                @enderror
-                            </div>
+                            @if ($refundableAbsenceDeductions->isNotEmpty())
+                                <div id="leaveRefundFields" class="hidden space-y-4">
+                                    <div>
+                                        <label for="leaveDeductionId" class="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">Potongan yang dikembalikan</label>
+                                        <select id="leaveDeductionId" name="deduction_id"
+                                            class="w-full rounded-lg border-gray-300 bg-white text-gray-900 shadow-sm focus:border-teal-500 focus:ring-teal-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+                                            <option value="">Pilih tanggal potongan</option>
+                                            @foreach ($refundableAbsenceDeductions as $deduction)
+                                                <option value="{{ $deduction->id }}" {{ (string) old('deduction_id') === (string) $deduction->id ? 'selected' : '' }}>
+                                                    {{ \Illuminate\Support\Carbon::parse($deduction->absence_date)->format('d/m/Y') }} · {{ $deduction->deducted_days }} hari
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                        @error('deduction_id')
+                                            <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                                        @enderror
+                                    </div>
 
-                            <div>
-                                <label for="leaveReason" class="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">Alasan</label>
-                                <textarea id="leaveReason" name="reason" rows="3" maxlength="500" required
-                                    class="w-full rounded-lg border-gray-300 bg-white text-gray-900 shadow-sm focus:border-teal-500 focus:ring-teal-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">{{ old('reason') }}</textarea>
-                                @error('reason')
-                                    <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
-                                @enderror
+                                    <label class="flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
+                                        <input type="checkbox" name="balance_already_restored" value="1"
+                                            {{ old('balance_already_restored') ? 'checked' : '' }}
+                                            class="mt-1 rounded border-gray-300 text-teal-600 focus:ring-teal-500">
+                                        <span>Saldo sudah ditambahkan manual sebelumnya. Centang agar hanya total terpakai yang dikoreksi, tanpa menambah saldo lagi.</span>
+                                    </label>
+                                </div>
+                            @endif
+
+                            <div id="leaveManualFields" class="space-y-4">
+                                <div>
+                                    <label for="leaveDays" class="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">Jumlah hari</label>
+                                    <input id="leaveDays" name="days" type="number" min="1" max="365" step="1" required
+                                        value="{{ old('days') }}"
+                                        class="w-full rounded-lg border-gray-300 bg-white text-gray-900 shadow-sm focus:border-teal-500 focus:ring-teal-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+                                    @error('days')
+                                        <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                                    @enderror
+                                </div>
+
+                                <div>
+                                    <label for="leaveReason" class="mb-1.5 block text-sm font-semibold text-gray-700 dark:text-gray-300">Alasan</label>
+                                    <textarea id="leaveReason" name="reason" rows="3" maxlength="500" required
+                                        class="w-full rounded-lg border-gray-300 bg-white text-gray-900 shadow-sm focus:border-teal-500 focus:ring-teal-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white">{{ old('reason') }}</textarea>
+                                    @error('reason')
+                                        <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                                    @enderror
+                                </div>
                             </div>
 
                             <div class="flex justify-end gap-3 pt-2">
@@ -959,6 +994,29 @@ document.addEventListener('DOMContentLoaded', function() {
 
     const leaveBalanceModal = document.getElementById('leaveBalanceModal');
     if (leaveBalanceModal) {
+        const leaveOperation = document.getElementById('leaveOperation');
+        const leaveManualFields = document.getElementById('leaveManualFields');
+        const leaveRefundFields = document.getElementById('leaveRefundFields');
+        const leaveDays = document.getElementById('leaveDays');
+        const leaveReason = document.getElementById('leaveReason');
+        const leaveDeductionId = document.getElementById('leaveDeductionId');
+
+        function toggleLeaveFields() {
+            const isRefund = leaveOperation.value === 'refund_absence';
+            leaveManualFields.classList.toggle('hidden', isRefund);
+            if (leaveRefundFields) {
+                leaveRefundFields.classList.toggle('hidden', !isRefund);
+            }
+            leaveDays.required = !isRefund;
+            leaveReason.required = !isRefund;
+            if (leaveDeductionId) {
+                leaveDeductionId.required = isRefund;
+            }
+        }
+
+        leaveOperation.addEventListener('change', toggleLeaveFields);
+        toggleLeaveFields();
+
         const openLeaveBalanceButton = document.getElementById('openLeaveBalanceModalButton');
         if (openLeaveBalanceButton) {
             openLeaveBalanceButton.addEventListener('click', openLeaveBalanceModal);
@@ -968,7 +1026,7 @@ document.addEventListener('DOMContentLoaded', function() {
             button.addEventListener('click', closeLeaveBalanceModal);
         });
 
-        @if ($errors->has('operation') || $errors->has('days') || $errors->has('reason'))
+        @if ($errors->has('operation') || $errors->has('days') || $errors->has('reason') || $errors->has('deduction_id'))
             openLeaveBalanceModal();
         @endif
 

@@ -7,6 +7,7 @@ use App\Services\AttendanceWorkRules;
 use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
@@ -21,6 +22,7 @@ beforeEach(function () {
 
     Schema::dropIfExists('notifications');
     Schema::dropIfExists('activity_logs');
+    Schema::dropIfExists('absence_leave_deductions');
     Schema::dropIfExists('holidays');
     Schema::dropIfExists('scheduled_lemburs');
     Schema::dropIfExists('izin_keluars');
@@ -41,6 +43,8 @@ beforeEach(function () {
         $table->string('employment_type')->nullable();
         $table->unsignedInteger('sisa_cuti')->default(0);
         $table->unsignedInteger('total_cuti_diambil')->default(0);
+        $table->boolean('is_active')->default(true);
+        $table->unsignedSmallInteger('tahun_cuti')->default(2026);
         $table->timestamps();
     });
 
@@ -103,6 +107,20 @@ beforeEach(function () {
         $table->unsignedBigInteger('target_id')->nullable();
         $table->boolean('is_read')->default(false);
         $table->timestamps();
+    });
+
+    Schema::create('absence_leave_deductions', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('user_id');
+        $table->date('absence_date');
+        $table->unsignedTinyInteger('deducted_days')->default(0);
+        $table->string('reason', 20);
+        $table->timestamp('refunded_at')->nullable();
+        $table->unsignedBigInteger('refunded_by')->nullable();
+        $table->unsignedBigInteger('refund_attendance_id')->nullable();
+        $table->string('refund_reason', 100)->nullable();
+        $table->timestamps();
+        $table->unique(['user_id', 'absence_date']);
     });
 
     Schema::create('holidays', function (Blueprint $table) {
@@ -175,6 +193,7 @@ afterEach(function () {
     Carbon::setTestNow();
     Schema::dropIfExists('notifications');
     Schema::dropIfExists('activity_logs');
+    Schema::dropIfExists('absence_leave_deductions');
     Schema::dropIfExists('holidays');
     Schema::dropIfExists('scheduled_lemburs');
     Schema::dropIfExists('izin_keluars');
@@ -544,6 +563,225 @@ it('applies the verified checkout time and prorated salary on final approval', f
     expect($attendance->status_approval)->toBe('approved')
         ->and($attendance->check_out_at->format('Y-m-d H:i'))->toBe('2026-11-03 17:00')
         ->and((float) $attendance->final_salary)->toBeGreaterThan(0);
+});
+
+it('refunds an automatic absence deduction when forgotten attendance is approved', function () {
+    config(['app.key' => 'base64:' . base64_encode(str_repeat('a', 32))]);
+    $employee = User::factory()->create([
+        'work_location' => 'office',
+        'employment_type' => 'organik',
+        'sisa_cuti' => 11,
+        'total_cuti_diambil' => 1,
+        'tahun_cuti' => 2026,
+    ]);
+    $approver = User::factory()->create([
+        'role' => 'hrga',
+        'work_location' => 'office',
+    ]);
+    $attendance = Absensi::create([
+        'user_id' => $employee->id,
+        'status' => 'hadir',
+        'tipe' => 'koreksi lupa absen',
+        'submission_type' => 'koreksi_lupa_keduanya',
+        'status_approval' => 'pending',
+        'current_approval_level' => 2,
+        'workflow_status' => ['manager' => 'approved', 'hrga' => 'pending'],
+        'check_in_at' => Carbon::parse('2026-11-03 08:15:00', 'Asia/Jakarta'),
+        'check_out_at' => Carbon::parse('2026-11-03 17:00:00', 'Asia/Jakarta'),
+        'payroll_snapshot' => ['payroll_enabled' => false],
+        'base_salary' => 0,
+        'final_salary' => 0,
+    ]);
+    DB::table('absence_leave_deductions')->insert([
+        'user_id' => $employee->id,
+        'absence_date' => '2026-11-03',
+        'deducted_days' => 1,
+        'reason' => 'absent',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->actingAs($approver)
+        ->from('/admin/approval/hrga')
+        ->post("/admin/approval/{$attendance->id}/approve")
+        ->assertRedirect('/admin/approval/hrga');
+
+    expect((int) $employee->fresh()->sisa_cuti)->toBe(12)
+        ->and((int) $employee->fresh()->total_cuti_diambil)->toBe(0);
+    $this->assertDatabaseHas('absence_leave_deductions', [
+        'user_id' => $employee->id,
+        'absence_date' => '2026-11-03',
+        'refunded_by' => $approver->id,
+        'refund_attendance_id' => $attendance->id,
+        'refund_reason' => 'approved_forgotten_attendance',
+    ]);
+
+    $this->actingAs($approver)
+        ->from('/admin/approval/hrga')
+        ->post("/admin/approval/{$attendance->id}/approve")
+        ->assertRedirect('/admin/approval/hrga');
+
+    expect((int) $employee->fresh()->sisa_cuti)->toBe(12)
+        ->and((int) $employee->fresh()->total_cuti_diambil)->toBe(0);
+});
+
+it('does not refund a no-balance absence deduction', function () {
+    config(['app.key' => 'base64:' . base64_encode(str_repeat('a', 32))]);
+    $employee = User::factory()->create([
+        'work_location' => 'office',
+        'employment_type' => 'organik',
+        'sisa_cuti' => 0,
+        'total_cuti_diambil' => 12,
+        'tahun_cuti' => 2026,
+    ]);
+    $approver = User::factory()->create(['role' => 'hrga']);
+    $attendance = Absensi::create([
+        'user_id' => $employee->id,
+        'status' => 'hadir',
+        'tipe' => 'koreksi lupa absen',
+        'submission_type' => 'koreksi_lupa_keduanya',
+        'status_approval' => 'pending',
+        'current_approval_level' => 2,
+        'workflow_status' => ['manager' => 'approved', 'hrga' => 'pending'],
+        'check_in_at' => Carbon::parse('2026-11-03 08:15:00', 'Asia/Jakarta'),
+        'payroll_snapshot' => ['payroll_enabled' => false],
+    ]);
+    DB::table('absence_leave_deductions')->insert([
+        'user_id' => $employee->id,
+        'absence_date' => '2026-11-03',
+        'deducted_days' => 0,
+        'reason' => 'no_balance',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->actingAs($approver)
+        ->from('/admin/approval/hrga')
+        ->post("/admin/approval/{$attendance->id}/approve")
+        ->assertRedirect('/admin/approval/hrga');
+
+    expect((int) $employee->fresh()->sisa_cuti)->toBe(0)
+        ->and((int) $employee->fresh()->total_cuti_diambil)->toBe(12);
+    $this->assertDatabaseHas('absence_leave_deductions', [
+        'user_id' => $employee->id,
+        'absence_date' => '2026-11-03',
+        'refunded_at' => null,
+    ]);
+});
+
+it('also refunds an automatic absence deduction on bulk approval', function () {
+    config(['app.key' => 'base64:' . base64_encode(str_repeat('a', 32))]);
+    $employee = User::factory()->create([
+        'work_location' => 'office',
+        'employment_type' => 'organik',
+        'sisa_cuti' => 11,
+        'total_cuti_diambil' => 1,
+        'tahun_cuti' => 2026,
+    ]);
+    $approver = User::factory()->create(['role' => 'hrga']);
+    $attendance = Absensi::create([
+        'user_id' => $employee->id,
+        'status' => 'hadir',
+        'tipe' => 'koreksi lupa absen',
+        'submission_type' => 'koreksi_lupa_keduanya',
+        'status_approval' => 'pending',
+        'current_approval_level' => 2,
+        'workflow_status' => ['manager' => 'approved', 'hrga' => 'pending'],
+        'check_in_at' => Carbon::parse('2026-11-03 08:15:00', 'Asia/Jakarta'),
+        'payroll_snapshot' => ['payroll_enabled' => false],
+    ]);
+    DB::table('absence_leave_deductions')->insert([
+        'user_id' => $employee->id,
+        'absence_date' => '2026-11-03',
+        'deducted_days' => 1,
+        'reason' => 'absent',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->actingAs($approver)
+        ->from('/admin/approval/hrga')
+        ->post('/admin/approval/bulk-approve', ['ids' => [$attendance->id]])
+        ->assertRedirect('/admin/approval/hrga');
+
+    expect((int) $employee->fresh()->sisa_cuti)->toBe(12)
+        ->and((int) $employee->fresh()->total_cuti_diambil)->toBe(0);
+});
+
+it('refunds a selected absence deduction from the employee detail page', function () {
+    config(['app.key' => 'base64:' . base64_encode(str_repeat('a', 32))]);
+    $employee = User::factory()->create([
+        'employment_type' => 'organik',
+        'sisa_cuti' => 11,
+        'total_cuti_diambil' => 1,
+        'tahun_cuti' => 2026,
+    ]);
+    $approver = User::factory()->create(['role' => 'hrga']);
+    $deductionId = DB::table('absence_leave_deductions')->insertGetId([
+        'user_id' => $employee->id,
+        'absence_date' => '2026-11-03',
+        'deducted_days' => 1,
+        'reason' => 'absent',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->actingAs($approver)
+        ->patch("/admin/cuti/{$employee->id}", [
+            'operation' => 'refund_absence',
+            'deduction_id' => $deductionId,
+        ])
+        ->assertRedirect(route('admin.absensi.user', $employee));
+
+    expect((int) $employee->fresh()->sisa_cuti)->toBe(12)
+        ->and((int) $employee->fresh()->total_cuti_diambil)->toBe(0);
+    $this->assertDatabaseHas('absence_leave_deductions', [
+        'id' => $deductionId,
+        'refunded_by' => $approver->id,
+        'refund_reason' => 'manual_forgotten_attendance_refund',
+    ]);
+
+    $this->patch("/admin/cuti/{$employee->id}", [
+        'operation' => 'refund_absence',
+        'deduction_id' => $deductionId,
+    ])->assertSessionHasErrors('deduction_id');
+
+    expect((int) $employee->fresh()->sisa_cuti)->toBe(12)
+        ->and((int) $employee->fresh()->total_cuti_diambil)->toBe(0);
+});
+
+it('corrects leave usage without adding the balance a second time when already restored manually', function () {
+    config(['app.key' => 'base64:' . base64_encode(str_repeat('a', 32))]);
+    $employee = User::factory()->create([
+        'employment_type' => 'organik',
+        'sisa_cuti' => 12,
+        'total_cuti_diambil' => 1,
+        'tahun_cuti' => 2026,
+    ]);
+    $approver = User::factory()->create(['role' => 'hrga']);
+    $deductionId = DB::table('absence_leave_deductions')->insertGetId([
+        'user_id' => $employee->id,
+        'absence_date' => '2026-11-03',
+        'deducted_days' => 1,
+        'reason' => 'absent',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $this->actingAs($approver)
+        ->patch("/admin/cuti/{$employee->id}", [
+            'operation' => 'refund_absence',
+            'deduction_id' => $deductionId,
+            'balance_already_restored' => 1,
+        ])
+        ->assertRedirect(route('admin.absensi.user', $employee));
+
+    expect((int) $employee->fresh()->sisa_cuti)->toBe(12)
+        ->and((int) $employee->fresh()->total_cuti_diambil)->toBe(0);
+    $this->assertDatabaseHas('absence_leave_deductions', [
+        'id' => $deductionId,
+        'refund_reason' => 'manual_balance_already_restored',
+    ]);
 });
 
 it('shows missing checkouts in the web admin review list', function () {

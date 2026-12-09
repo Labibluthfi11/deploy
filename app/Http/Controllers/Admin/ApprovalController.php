@@ -485,7 +485,7 @@ class ApprovalController extends Controller
 
                     // 🆕 INTEGRASI KOREKSI ABSENSI
                     if ($absensi->tipe === 'koreksi lupa absen') {
-                        DB::transaction(function () use ($absensi, $workflowStatus, $currentApprover, $submissionType, $targetPage) {
+                        $refundedDays = DB::transaction(function () use ($absensi, $workflowStatus, $currentApprover, $submissionType, $targetPage) {
                             $forgottenTitle = $absensi->submission_type === 'koreksi_lupa_keduanya'
                                 ? 'Pengajuan Lupa Absen Masuk dan Pulang'
                                 : 'Pengajuan Lupa Absen Masuk';
@@ -520,19 +520,29 @@ class ApprovalController extends Controller
                             }
 
                             $absensi->update($updateData);
+                            $refundedDays = app(\App\Services\AbsenceLeaveRefundService::class)
+                                ->refundForApprovedCorrection($absensi);
 
                             Notification::create([
                                 'user_id' => $absensi->user_id,
                                 'title' => $forgottenTitle . " Disetujui ✅",
-                                'message' => "Pengajuan koreksi absen kamu telah disetujui oleh $currentApprover.",
+                                'message' => "Pengajuan koreksi absen kamu telah disetujui oleh $currentApprover."
+                                    . ($refundedDays > 0 ? " Potongan cuti {$refundedDays} hari juga dikembalikan otomatis." : ''),
                                 'type' => 'koreksi_lupa_absen_approved',
                                 'target_page' => '/absensi',
                                 'target_id' => $absensi->id,
                             ]);
 
                             \App\Models\ActivityLog::log('Approve Koreksi Final', "Koreksi ID: {$absensi->id} dari {$absensi->user->name}", "Persetujuan final oleh: {$currentApprover}");
+
+                            return $refundedDays;
                         });
-                        return back()->with('success', 'Koreksi berhasil disetujui.');
+                        $message = 'Koreksi berhasil disetujui.';
+                        if ($refundedDays > 0) {
+                            $message .= " Potongan cuti {$refundedDays} hari dikembalikan otomatis.";
+                        }
+
+                        return back()->with('success', $message);
                     }
 
                     // 🔥 FIX: CEK APAKAH INI IZIN/SAKIT (BUKAN LEMBUR/HADIR)
@@ -990,6 +1000,7 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
         }
 
         $count = 0;
+        $refundedDays = 0;
         foreach ($ids as $id) {
             $absensi = Absensi::find($id);
             if ($absensi && $absensi->status_approval === 'pending') {
@@ -997,15 +1008,20 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                 // Untuk mempermudah, kita panggil logic approval di sini
                 // Kita asumsikan action adalah 'approve' karena tombolnya 'Approve Terpilih'
                 
-                $this->approveSingleRecord($absensi);
+                $refundedDays += $this->approveSingleRecord($absensi);
                 $count++;
             }
         }
 
-        return back()->with('success', "Berhasil menyetujui {$count} pengajuan sekaligus.");
+        $message = "Berhasil menyetujui {$count} pengajuan sekaligus.";
+        if ($refundedDays > 0) {
+            $message .= " Potongan cuti {$refundedDays} hari dikembalikan otomatis.";
+        }
+
+        return back()->with('success', $message);
     }
 
-    private function approveSingleRecord(Absensi $absensi)
+    private function approveSingleRecord(Absensi $absensi): int
     {
         $this->ensureWorkRuleSnapshot($absensi);
         $this->clearOrganicPayrollAmounts($absensi);
@@ -1047,7 +1063,7 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                            in_array(strtolower($absensi->tipe ?? ''), ['izin', 'sakit']);
 
             if ($absensi->tipe === 'koreksi lupa absen') {
-                DB::transaction(function () use ($absensi, $workflowStatus, $currentApprover) {
+                $refundedDays = DB::transaction(function () use ($absensi, $workflowStatus, $currentApprover) {
                     $forgottenTitle = $absensi->submission_type === 'koreksi_lupa_keduanya'
                         ? 'Pengajuan Lupa Absen Masuk dan Pulang'
                         : 'Pengajuan Lupa Absen Masuk';
@@ -1081,11 +1097,14 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                     }
 
                     $absensi->update($updateData);
+                    $refundedDays = app(\App\Services\AbsenceLeaveRefundService::class)
+                        ->refundForApprovedCorrection($absensi);
 
                     Notification::create([
                         'user_id' => $absensi->user_id,
                         'title' => $forgottenTitle . ' Disetujui ✅',
-                        'message' => "Pengajuan koreksi absen kamu telah disetujui oleh $currentApprover.",
+                        'message' => "Pengajuan koreksi absen kamu telah disetujui oleh $currentApprover."
+                            . ($refundedDays > 0 ? " Potongan cuti {$refundedDays} hari juga dikembalikan otomatis." : ''),
                         'type' => 'koreksi_lupa_absen_approved',
                         'target_page' => '/absensi',
                         'target_id' => $absensi->id,
@@ -1096,7 +1115,10 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                         "Koreksi ID: {$absensi->id} dari {$absensi->user->name}",
                         "Persetujuan final oleh: {$currentApprover}"
                     );
+
+                    return $refundedDays;
                 });
+                return $refundedDays;
             } elseif ($isLeaveType) {
                 DB::transaction(function () use ($absensi, $workflowStatus, $currentApprover, $submissionType, $targetPage) {
                     // Cek jika izin pulang cepat
@@ -1281,6 +1303,8 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
 
             \App\Models\ActivityLog::log('Approve Pengajuan (Bulk)', "Pengajuan ID: {$absensi->id}", "Naik level ke: " . ($currentLevel + 1));
         }
+
+        return 0;
     }
 
     private function ensureWorkRuleSnapshot(Absensi $absensi): void
