@@ -3,6 +3,7 @@
 use App\Models\Absensi;
 use App\Models\ScheduledLembur;
 use App\Models\User;
+use App\Services\AttendanceWorkRules;
 use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
@@ -59,6 +60,13 @@ beforeEach(function () {
         $table->timestamp('approved_at')->nullable();
         $table->timestamp('rejected_at')->nullable();
         $table->string('foto_masuk')->nullable();
+        $table->string('foto_pulang')->nullable();
+        $table->string('foto_pulang_2')->nullable();
+        $table->string('foto_pulang_3')->nullable();
+        $table->string('foto_pulang_4')->nullable();
+        $table->string('foto_pulang_5')->nullable();
+        $table->string('foto_pulang_6')->nullable();
+        $table->text('keterangan_goals')->nullable();
         $table->date('end_date')->nullable();
         $table->unsignedInteger('total_days')->nullable();
         $table->unsignedInteger('hari_potong_cuti')->default(0);
@@ -67,7 +75,6 @@ beforeEach(function () {
         $table->string('file_bukti')->nullable();
         $table->text('keterangan_izin_sakit')->nullable();
         $table->text('catatan_admin')->nullable();
-        $table->string('foto_pulang')->nullable();
         $table->string('lokasi_pulang')->nullable();
         $table->integer('late_minutes')->nullable();
         $table->integer('rounded_late_minutes')->nullable();
@@ -120,6 +127,12 @@ beforeEach(function () {
     Schema::create('izin_keluars', function (Blueprint $table) {
         $table->id();
         $table->unsignedBigInteger('user_id');
+        $table->timestamp('waktu_keluar')->nullable();
+        $table->timestamp('waktu_kembali')->nullable();
+        $table->string('status_izin')->nullable();
+        $table->string('tipe_izin')->nullable();
+        $table->string('keterangan_kembali')->nullable();
+        $table->boolean('is_pelanggaran')->default(false);
     });
 
     Schema::create('employee_work_assignments', function (Blueprint $table) {
@@ -138,6 +151,13 @@ beforeEach(function () {
         $table->unsignedBigInteger('user_id');
         $table->unsignedBigInteger('work_shift_id')->nullable();
         $table->date('work_date');
+    });
+
+    Schema::create('work_shift_policies', function (Blueprint $table) {
+        $table->id();
+        $table->date('effective_from');
+        $table->unsignedBigInteger('work_shift_id')->nullable();
+        $table->unsignedBigInteger('created_by')->nullable();
     });
 
     Schema::create('activity_logs', function (Blueprint $table) {
@@ -160,6 +180,7 @@ afterEach(function () {
     Schema::dropIfExists('izin_keluars');
     Schema::dropIfExists('employee_shift_overrides');
     Schema::dropIfExists('employee_work_assignments');
+    Schema::dropIfExists('work_shift_policies');
     Schema::dropIfExists('absensis');
     Schema::dropIfExists('users');
 });
@@ -175,6 +196,22 @@ function createAttendanceWithoutCheckout(User $user, Carbon $checkIn): Absensi
     ]);
 }
 
+function bindCheckoutWorkRules(): void
+{
+    $workRules = \Mockery::mock(AttendanceWorkRules::class);
+    $workRules->shouldReceive('forEmployee')->once()->andReturn([
+        'snapshot' => null,
+        'work_shift_id' => null,
+        'pay_scheme_id' => null,
+    ]);
+    $workRules->shouldReceive('attendanceAttributes')->once()->andReturn([
+        'work_shift_id' => null,
+        'pay_scheme_id' => null,
+        'payroll_snapshot' => null,
+    ]);
+    app()->instance(AttendanceWorkRules::class, $workRules);
+}
+
 function retroactiveAttendancePayload(string $type): array
 {
     return [
@@ -186,6 +223,84 @@ function retroactiveAttendancePayload(string $type): array
         'file_bukti' => UploadedFile::fake()->image('bukti.jpg'),
     ];
 }
+
+it('allows short weekend checkout and waits for approval when no schedule was approved', function () {
+    Carbon::setTestNow(Carbon::parse('2026-11-08 10:00:00', 'Asia/Jakarta'));
+    $user = User::factory()->create([
+        'employment_type' => 'freelance',
+        'work_location' => 'office',
+    ]);
+    $attendance = createAttendanceWithoutCheckout(
+        $user,
+        Carbon::parse('2026-11-08 08:00:00', 'Asia/Jakarta')
+    );
+    Sanctum::actingAs($user);
+    bindCheckoutWorkRules();
+
+    $this->postJson('/api/v1/absensi/pulang', [
+        'foto' => UploadedFile::fake()->image('checkout.jpg'),
+        'lat' => -6.2,
+        'lng' => 106.8,
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.status_approval', 'pending')
+        ->assertJsonPath('message', 'Absensi pulang berhasil dicatat dan menunggu persetujuan atasan sebelum dihitung ke gaji.');
+
+    expect($attendance->fresh()->check_out_at->format('Y-m-d H:i'))->toBe('2026-11-08 10:00')
+        ->and((float) $attendance->fresh()->base_salary)->toBe(75000.0);
+});
+
+it('keeps an approved weekend schedule approved after a short checkout', function () {
+    Carbon::setTestNow(Carbon::parse('2026-11-08 10:00:00', 'Asia/Jakarta'));
+    $user = User::factory()->create([
+        'employment_type' => 'freelance',
+        'work_location' => 'office',
+    ]);
+    $attendance = createAttendanceWithoutCheckout(
+        $user,
+        Carbon::parse('2026-11-08 08:00:00', 'Asia/Jakarta')
+    );
+    ScheduledLembur::create([
+        'user_id' => $user->id,
+        'tanggal_lembur' => '2026-11-08',
+        'keterangan' => 'Jadwal kerja weekend.',
+        'status' => 'approved',
+    ]);
+    Sanctum::actingAs($user);
+    bindCheckoutWorkRules();
+
+    $this->postJson('/api/v1/absensi/pulang', [
+        'foto' => UploadedFile::fake()->image('checkout.jpg'),
+        'lat' => -6.2,
+        'lng' => 106.8,
+    ])
+        ->assertOk()
+        ->assertJsonPath('data.status_approval', 'approved')
+        ->assertJsonPath('message', 'Absensi pulang berhasil');
+
+    expect((float) $attendance->fresh()->base_salary)->toBe(75000.0);
+});
+
+it('keeps the existing early-checkout restriction on weekdays', function () {
+    Carbon::setTestNow(Carbon::parse('2026-11-04 10:00:00', 'Asia/Jakarta'));
+    $user = User::factory()->create([
+        'employment_type' => 'freelance',
+        'work_location' => 'office',
+    ]);
+    $attendance = createAttendanceWithoutCheckout(
+        $user,
+        Carbon::parse('2026-11-04 08:00:00', 'Asia/Jakarta')
+    );
+    Sanctum::actingAs($user);
+
+    $this->postJson('/api/v1/absensi/pulang', [
+        'foto' => UploadedFile::fake()->image('checkout.jpg'),
+        'lat' => -6.2,
+        'lng' => 106.8,
+    ])->assertBadRequest();
+
+    expect($attendance->fresh()->check_out_at)->toBeNull();
+});
 
 it('creates a pending missed check-in and checkout request with one photo proof', function () {
     $user = User::factory()->create(['work_location' => 'office']);

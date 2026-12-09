@@ -194,10 +194,10 @@ class Absensi extends Model
             : ($hasConfiguredScheme
                 ? (float) $payScheme['daily_salary']
                 : ($isMultiplierDay ? self::WEEKEND_DAILY_SALARY : self::DAILY_SALARY));
-        $weekendMultiplier = $hasConfiguredScheme
-            ? (float) ($payScheme['weekend_daily_multiplier'] ?? 2)
-            : 2;
-        $dailySalary *= $isMultiplierDay ? $weekendMultiplier : 1;
+        if ($hasConfiguredScheme) {
+            $weekendMultiplier = (float) ($payScheme['weekend_daily_multiplier'] ?? 2);
+            $dailySalary *= $isMultiplierDay ? $weekendMultiplier : 1;
+        }
         $salaryPerMinute = $dailySalary / ($hasConfiguredScheme
             ? max(1, (int) ($payScheme['standard_work_minutes'] ?? 480))
             : 480);

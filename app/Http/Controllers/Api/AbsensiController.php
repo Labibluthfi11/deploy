@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Storage;
 use Carbon\Carbon;
 use Illuminate\Validation\ValidationException;
 use App\Models\Notification;
+use App\Models\ScheduledLembur;
 use Illuminate\Support\Facades\Validator;
 use App\Models\ActivityLog;
 use App\Models\User;
@@ -356,18 +357,26 @@ class AbsensiController extends Controller
             }
 
             $checkInTimeParsed = \Carbon\Carbon::parse($absensi->check_in_at);
+            $kategori = $user->kategori_absensi;
+            $isWeekend = Absensi::isWeekend($checkInTimeParsed);
+            $isWeekendPayrollAttendance = $request->tipe === null
+                && $isWeekend
+                && in_array($kategori, ['freelance', 'borongan'], true);
+            $hasApprovedWeekendSchedule = $isWeekendPayrollAttendance
+                && ScheduledLembur::query()
+                    ->where('user_id', $user->id)
+                    ->whereDate('tanggal_lembur', $checkInTimeParsed->toDateString())
+                    ->where('status', 'approved')
+                    ->exists();
+            $weekendApprovalPending = $isWeekendPayrollAttendance && !$hasApprovedWeekendSchedule;
 
             
             $isKurang8Jam = false;
 
             // ATURAN WAKTU KERJA
             if ($request->tipe !== 'sakit' && $request->tipe !== 'izin') {
-                $kategori = $user->kategori_absensi;
-
                 $isFreelance = ($kategori === 'freelance');
                 $isBorongan = ($kategori === 'borongan');
-                $isMagang = ($kategori === 'magang');
-                $isOrganik = ($kategori === 'organik');
 
                 $currentTime = \Carbon\Carbon::now('Asia/Jakarta');
                 $minutesWorked = $checkInTimeParsed->diffInMinutes($currentTime);
@@ -380,7 +389,7 @@ class AbsensiController extends Controller
 
                 
                 if ($isFreelance || $isBorongan) {
-                    if (!$isAfterFivePM && $minutesWorked < 540) {
+                    if (!$isWeekend && !$isAfterFivePM && $minutesWorked < 540) {
                         return response()->json([
                             'message' => 'Freelance/Borongan baru boleh pulang kalau sudah jam 17:00 (5 sore) atau sudah kerja 8 jam. Semangat Para Pejuang Rupiah!'
                         ], 400);
@@ -461,10 +470,7 @@ class AbsensiController extends Controller
             $fileBuktiPath = $request->hasFile('file_bukti') ? $request->file('file_bukti')->store('bukti_sakit_izin', 'public') : $absensi->file_bukti;
             $lokasiPulang = $request->lat . ',' . $request->lng;
             $checkOutTime = \Carbon\Carbon::now('Asia/Jakarta');
-            $isWeekend = Absensi::isWeekend($absensi->check_in_at);
             $lateMinutes = $absensi->late_minutes ?? 0;
-
-            $kategori = $user->kategori_absensi;
 
             $configuration = $workRules->forEmployee($user, Carbon::parse($absensi->check_in_at)->startOfDay(), $absensi);
             $attendanceAttributes = $workRules->attendanceAttributes($configuration);
@@ -481,6 +487,11 @@ class AbsensiController extends Controller
             );
 
             if ($request->tipe === 'lembur') {
+                $statusApproval = 'pending';
+                $employment = strtolower($user->work_location ?? 'office');
+                $workflow = $this->workflowTemplates[$employment] ?? $this->workflowTemplates['organik'];
+                $currentLevel = 1;
+            } elseif ($weekendApprovalPending) {
                 $statusApproval = 'pending';
                 $employment = strtolower($user->work_location ?? 'office');
                 $workflow = $this->workflowTemplates[$employment] ?? $this->workflowTemplates['organik'];
@@ -524,7 +535,11 @@ class AbsensiController extends Controller
 
             ActivityLog::log('Absen Pulang', "User: {$user->name}", "Melakukan absen pulang tipe: {$request->tipe}");
 
-            return response()->json(['message' => 'Absensi pulang berhasil', 'data' => $absensi]);
+            $message = $weekendApprovalPending
+                ? 'Absensi pulang berhasil dicatat dan menunggu persetujuan atasan sebelum dihitung ke gaji.'
+                : 'Absensi pulang berhasil';
+
+            return response()->json(['message' => $message, 'data' => $absensi]);
 
         } catch (ValidationException $e) {
             return response()->json(['message' => 'Validation error', 'errors' => $e->errors()], 422);
