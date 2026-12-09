@@ -373,3 +373,32 @@ it('returns only the authenticated employees slips and hides other employees sli
     $this->getJson('/api/v1/salary-slips')
         ->assertForbidden();
 });
+
+it('returns date alongside work_date in salary slip detail breakdown', function () {
+    $employee = User::factory()->create([
+        'role' => 'user',
+        'employment_type' => 'borongan',
+    ]);
+    $slip = SalarySlip::create([
+        'user_id' => $employee->id,
+        'period_start' => '2026-10-01',
+        'period_end' => '2026-10-31',
+        'employment_type' => 'borongan',
+        'daily_breakdown' => [[
+            'attendance_id' => 123,
+            'work_date' => '2026-10-01',
+            'status' => 'hadir',
+            'base_salary' => 100000,
+            'payroll_snapshot' => ['internal' => 'not exposed'],
+        ]],
+        'issued_at' => now(),
+    ]);
+
+    Sanctum::actingAs($employee);
+
+    $this->getJson("/api/v1/salary-slips/{$slip->id}")
+        ->assertOk()
+        ->assertJsonPath('data.daily_breakdown.0.date', '2026-10-01')
+        ->assertJsonPath('data.daily_breakdown.0.work_date', '2026-10-01')
+        ->assertJsonMissingPath('data.daily_breakdown.0.payroll_snapshot');
+});

@@ -71,7 +71,12 @@ class SalarySlipController extends Controller
             'adjustment_salary' => $slip->adjustment_salary,
             'net_salary' => $slip->net_salary,
             'daily_breakdown' => collect($slip->daily_breakdown ?? [])
-                ->map(fn (array $day) => Arr::except($day, ['payroll_snapshot']))
+                ->map(function (array $day) {
+                    $day = Arr::except($day, ['payroll_snapshot']);
+                    $day['date'] = $day['work_date'] ?? null;
+
+                    return $day;
+                })
                 ->values(),
             'issued_at' => $slip->issued_at?->toISOString(),
         ];
