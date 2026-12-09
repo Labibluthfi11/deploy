@@ -77,7 +77,9 @@ class AbsensiAdminController extends Controller
 
         $pendingApprovals = collect([]);
         $today = Carbon::today();
-        $users = User::where($userFilter)->get();
+        $users = User::where($userFilter)
+            ->where('is_active', true)
+            ->get();
 
         // 🔥 ARRAY BARU: 4 Kategori
         $dailyStatuses = [];
@@ -479,7 +481,10 @@ class AbsensiAdminController extends Controller
         $endDate = Carbon::create($year, $month, 1)->endOfMonth();
     }
 
-    $users = User::whereNotIn('role', ['super_admin', 'admin', 'manager', 'supervisor', 'hrga', 'pkl'])->get();
+    $users = User::query()
+        ->where('is_active', true)
+        ->whereNotIn('role', ['super_admin', 'admin', 'manager', 'supervisor', 'hrga', 'pkl'])
+        ->get();
     $recapData = [];
     $izinKeluarMonthStart = Carbon::create($year, $month, 1)->startOfMonth();
     $izinKeluarMonthEnd = Carbon::create($year, $month, 1)->endOfMonth();
@@ -600,7 +605,10 @@ class AbsensiAdminController extends Controller
             $endDate = Carbon::create($year, $month, 1)->endOfMonth();
         }
 
-        $users = User::whereNotIn('role', ['super_admin', 'admin', 'manager', 'supervisor', 'hrga', 'pkl'])->get();
+        $users = User::query()
+            ->where('is_active', true)
+            ->whereNotIn('role', ['super_admin', 'admin', 'manager', 'supervisor', 'hrga', 'pkl'])
+            ->get();
         $recapData = [];
         $izinKeluarMonthStart = Carbon::create($year, $month, 1)->startOfMonth();
         $izinKeluarMonthEnd = Carbon::create($year, $month, 1)->endOfMonth();

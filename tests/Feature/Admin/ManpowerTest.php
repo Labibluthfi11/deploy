@@ -224,7 +224,31 @@ test('ending employment deactivates access and preserves employee history', func
         ->get(route('admin.manpower.index'))
         ->assertOk()
         ->assertSee('Arsip karyawan keluar')
-        ->assertSee($employee->name);
+        ->assertSee($employee->name)
+        ->assertSee(route('admin.absensi.user', $employee), false)
+        ->assertSee('Detail');
+});
+
+test('active employee dashboards and recap lists exclude archived users', function () {
+    $admin = manpowerUser(['role' => 'super_admin']);
+    $activeEmployee = manpowerUser(['name' => 'Active Employee']);
+    $inactiveEmployee = manpowerUser([
+        'name' => 'Archived Employee',
+        'is_active' => false,
+        'employment_ended_at' => today()->subDay()->toDateString(),
+    ]);
+
+    $this->actingAs($admin)
+        ->get(route('admin.absensi.index'))
+        ->assertOk()
+        ->assertSee($activeEmployee->name)
+        ->assertDontSee($inactiveEmployee->name);
+
+    $this->actingAs($admin)
+        ->get(route('admin.absensi.recap'))
+        ->assertOk()
+        ->assertSee($activeEmployee->name)
+        ->assertDontSee($inactiveEmployee->name);
 });
 
 test('department-only placements are counted without requiring a room', function () {

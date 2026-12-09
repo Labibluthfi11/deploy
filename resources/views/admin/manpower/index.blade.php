@@ -478,6 +478,7 @@
                             <th class="px-5 py-3">ID karyawan</th>
                             <th class="px-5 py-3">Departemen</th>
                             <th class="px-5 py-3">Hari terakhir bekerja</th>
+                            <th class="px-5 py-3">Aksi</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
@@ -487,10 +488,19 @@
                                 <td class="whitespace-nowrap px-5 py-3 text-slate-600 dark:text-slate-300">{{ $employee->id_karyawan ?: '—' }}</td>
                                 <td class="whitespace-nowrap px-5 py-3 text-slate-600 dark:text-slate-300">{{ $employee->departemen ?: '—' }}</td>
                                 <td class="whitespace-nowrap px-5 py-3 text-slate-500 dark:text-slate-400">{{ $employee->employment_ended_at?->format('d M Y') ?: '—' }}</td>
+                                <td class="whitespace-nowrap px-5 py-3">
+                                    <a
+                                        href="{{ route('admin.absensi.user', $employee) }}"
+                                        class="inline-flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+                                    >
+                                        <i class="fas fa-eye"></i>
+                                        Detail
+                                    </a>
+                                </td>
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="4" class="px-5 py-8 text-center text-sm text-slate-500 dark:text-slate-400">Belum ada karyawan diarsipkan.</td>
+                                <td colspan="5" class="px-5 py-8 text-center text-sm text-slate-500 dark:text-slate-400">Belum ada karyawan diarsipkan.</td>
                             </tr>
                         @endforelse
                     </tbody>
