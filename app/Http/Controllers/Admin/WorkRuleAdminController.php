@@ -13,6 +13,7 @@ use App\Models\WorkShiftRotationSetting;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class WorkRuleAdminController extends Controller
@@ -36,6 +37,7 @@ class WorkRuleAdminController extends Controller
             ->orderBy('name')
             ->get();
         $employees = User::query()
+            ->where('is_active', true)
             ->whereNotIn('role', ['supervisor', 'manager', 'hrga', 'admin', 'super_admin', 'pkl'])
             ->orderBy('name')
             ->get(['id', 'name', 'id_karyawan', 'employment_type']);
@@ -52,6 +54,7 @@ class WorkRuleAdminController extends Controller
             ? $shifts
             : $shifts->where('is_active', true);
         $transitionAssignments = EmployeeWorkAssignment::query()
+            ->whereHas('user', fn ($query) => $query->where('is_active', true))
             ->where(function ($query) use ($scheduleEffectiveFrom) {
                 $query->whereDate('effective_from', '>=', $scheduleEffectiveFrom)
                     ->orWhere(function ($query) use ($scheduleEffectiveFrom) {
@@ -66,10 +69,12 @@ class WorkRuleAdminController extends Controller
             ->distinct('user_id')
             ->count('user_id');
         $transitionOverrideCount = EmployeeShiftOverride::query()
+            ->whereHas('user', fn ($query) => $query->where('is_active', true))
             ->whereDate('work_date', '>=', $scheduleEffectiveFrom)
             ->count();
         $scheduleRotationShifts = $this->rotationShiftsForWeek($scheduleEffectiveFrom);
         $overrides = EmployeeShiftOverride::with(['user:id,name,id_karyawan', 'workShift'])
+            ->whereHas('user', fn ($query) => $query->where('is_active', true))
             ->whereDate('work_date', '>=', today())
             ->orderBy('work_date')
             ->limit(50)
@@ -79,6 +84,7 @@ class WorkRuleAdminController extends Controller
             ->orderByDesc('anchor_week_start')
             ->first();
         $weekAssignments = EmployeeWorkAssignment::with(['user:id,name,id_karyawan,employment_type', 'workShift', 'payScheme'])
+            ->whereHas('user', fn ($query) => $query->where('is_active', true))
             ->whereDate('effective_from', '<=', $weekEnd)
             ->where(function ($query) use ($weekStart) {
                 $query->whereNull('effective_until')
@@ -200,7 +206,7 @@ class WorkRuleAdminController extends Controller
     public function storeAssignment(Request $request)
     {
         $data = $request->validate([
-            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'user_id' => ['required', 'integer', Rule::exists('users', 'id')->where('is_active', true)],
             'work_shift_id' => ['required', 'integer', 'exists:work_shifts,id'],
             'pay_scheme_id' => ['nullable', 'integer', 'exists:pay_schemes,id'],
             'effective_from' => ['required', 'date'],
@@ -212,6 +218,11 @@ class WorkRuleAdminController extends Controller
 
         DB::transaction(function () use ($data, $effectiveFrom) {
             $user = User::query()->lockForUpdate()->findOrFail($data['user_id']);
+            if (!$user->is_active) {
+                throw ValidationException::withMessages([
+                    'user_id' => 'Pilih karyawan yang masih aktif.',
+                ]);
+            }
             $shift = WorkShift::query()->findOrFail($data['work_shift_id']);
             if (!$shift->is_active) {
                 throw ValidationException::withMessages([
@@ -306,6 +317,11 @@ class WorkRuleAdminController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($assignment->id);
             $currentAssignment->loadMissing('user');
+            if (!$currentAssignment->user->is_active) {
+                throw ValidationException::withMessages([
+                    'assignment' => 'Penetapan karyawan nonaktif tidak dapat diubah.',
+                ]);
+            }
 
             if ($currentAssignment->user->kategori_absensi === 'organik') {
                 $currentAssignment->update(['pay_scheme_id' => null]);
@@ -355,6 +371,11 @@ class WorkRuleAdminController extends Controller
                 ->lockForUpdate()
                 ->findOrFail($assignment->id);
             $currentAssignment->loadMissing('user');
+            if (!$currentAssignment->user->is_active) {
+                throw ValidationException::withMessages([
+                    'assignment' => 'Penetapan karyawan nonaktif tidak dapat diubah.',
+                ]);
+            }
             $isOrganic = $currentAssignment->user->kategori_absensi === 'organik';
             $shift = WorkShift::query()->findOrFail($data['work_shift_id']);
 
@@ -501,7 +522,7 @@ class WorkRuleAdminController extends Controller
     public function storeOverride(Request $request)
     {
         $data = $request->validate([
-            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'user_id' => ['required', 'integer', Rule::exists('users', 'id')->where('is_active', true)],
             'work_shift_id' => ['required', 'integer', 'exists:work_shifts,id'],
             'work_date' => ['required', 'date'],
         ]);
@@ -590,6 +611,7 @@ class WorkRuleAdminController extends Controller
             }
 
             $assignments = EmployeeWorkAssignment::query()
+                ->whereHas('user', fn ($query) => $query->where('is_active', true))
                 ->where(function ($query) use ($effectiveFrom) {
                     $query->whereDate('effective_from', '>=', $effectiveFrom)
                         ->orWhere(function ($query) use ($effectiveFrom) {
@@ -657,9 +679,11 @@ class WorkRuleAdminController extends Controller
             }
 
             $overrideCount = EmployeeShiftOverride::query()
+                ->whereHas('user', fn ($query) => $query->where('is_active', true))
                 ->whereDate('work_date', '>=', $effectiveFrom)
                 ->count();
             EmployeeShiftOverride::query()
+                ->whereHas('user', fn ($query) => $query->where('is_active', true))
                 ->whereDate('work_date', '>=', $effectiveFrom)
                 ->delete();
 

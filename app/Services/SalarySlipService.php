@@ -21,9 +21,9 @@ class SalarySlipService
         'pkl',
     ];
 
-    public function eligibleUsers(): Collection
+    public function eligibleUsers(?Carbon $periodStart = null): Collection
     {
-        return User::query()
+        $query = User::query()
             ->where(function ($query) {
                 $query->whereIn('employment_type', self::ELIGIBLE_CATEGORIES)
                     ->orWhere('id_karyawan', 'like', 'AMB%')
@@ -32,20 +32,29 @@ class SalarySlipService
             ->where(function ($query) {
                 $query->whereNull('role')
                     ->orWhereNotIn('role', self::NON_EMPLOYEE_ROLES);
-            })
+            });
+
+        $query->where(function ($query) use ($periodStart) {
+            $query->where('is_active', true);
+            if ($periodStart) {
+                $query->orWhereDate('employment_ended_at', '>=', $periodStart->toDateString());
+            }
+        });
+
+        return $query
             ->orderBy('name')
             ->get()
             ->filter(fn (User $user) => in_array($user->kategori_absensi, self::ELIGIBLE_CATEGORIES, true))
             ->values();
     }
 
-    public function recipients(string $mode, array $userIds = []): Collection
+    public function recipients(string $mode, array $userIds = [], ?Carbon $periodStart = null): Collection
     {
         if ($mode === 'all') {
-            return $this->eligibleUsers()->sortBy('id')->values();
+            return $this->eligibleUsers($periodStart)->sortBy('id')->values();
         }
 
-        $eligibleUsers = $this->eligibleUsers()->keyBy('id');
+        $eligibleUsers = $this->eligibleUsers($periodStart)->keyBy('id');
         $invalidIds = collect($userIds)->reject(fn ($id) => $eligibleUsers->has($id));
 
         if ($invalidIds->isNotEmpty()) {

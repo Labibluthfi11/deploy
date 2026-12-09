@@ -2,9 +2,13 @@
 
 use App\Models\Absensi;
 use App\Models\Department;
+use App\Models\EmployeeShiftOverride;
 use App\Models\EmployeePlacement;
+use App\Models\EmployeeWorkAssignment;
+use App\Models\PayScheme;
 use App\Models\Room;
 use App\Models\User;
+use App\Models\WorkShift;
 
 function manpowerUser(array $attributes = []): User
 {
@@ -137,6 +141,90 @@ test('moving an employee preserves old room history and keeps one active placeme
         ->and($firstAssignment->fresh()->ended_at)->not->toBeNull()
         ->and($employee->fresh()->currentPlacement->department_id)->toBe($department->id)
         ->and($employee->fresh()->currentPlacement->room_id)->toBeNull();
+});
+
+test('ending employment deactivates access and preserves employee history', function () {
+    $department = Department::create(['name' => 'Produksi']);
+    $room = Room::create(['department_id' => $department->id, 'name' => 'Ruang A']);
+    $admin = manpowerUser(['role' => 'super_admin']);
+    $employee = manpowerUser();
+    $shift = WorkShift::create([
+        'name' => 'Employment end shift',
+        'starts_at' => '08:00:00',
+        'ends_at' => '17:00:00',
+    ]);
+    $payScheme = PayScheme::create([
+        'name' => 'Employment end scheme',
+        'daily_salary' => 100000,
+    ]);
+    $workAssignment = EmployeeWorkAssignment::create([
+        'user_id' => $employee->id,
+        'work_shift_id' => $shift->id,
+        'pay_scheme_id' => $payScheme->id,
+        'effective_from' => today()->subDays(2)->toDateString(),
+        'schedule_mode' => 'fixed',
+    ]);
+    $placement = EmployeePlacement::create([
+        'user_id' => $employee->id,
+        'department_id' => $department->id,
+        'room_id' => $room->id,
+        'assigned_by' => $admin->id,
+        'started_at' => now()->subDay(),
+    ]);
+    $room->update(['leader_user_id' => $employee->id]);
+    $attendance = Absensi::create([
+        'user_id' => $employee->id,
+        'status' => 'hadir',
+        'status_approval' => 'approved',
+        'check_in_at' => now()->subDay(),
+    ]);
+    EmployeeShiftOverride::create([
+        'user_id' => $employee->id,
+        'work_shift_id' => $shift->id,
+        'work_date' => today()->addDay()->toDateString(),
+        'created_by' => $admin->id,
+    ]);
+    $plainToken = $employee->createToken('mobile')->plainTextToken;
+    $endDate = today()->toDateString();
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.employees.end-employment', $employee), [
+            'employment_ended_at' => today()->addDay()->toDateString(),
+        ])
+        ->assertSessionHasErrors('employment_ended_at');
+
+    expect($employee->fresh()->is_active)->toBeTrue();
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.employees.end-employment', $employee), [
+            'employment_ended_at' => $endDate,
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('status');
+
+    expect($employee->fresh()->is_active)->toBeFalse()
+        ->and($employee->fresh()->employment_ended_at->toDateString())->toBe($endDate)
+        ->and($placement->fresh()->ended_at)->not->toBeNull()
+        ->and($workAssignment->fresh()->effective_until->toDateString())->toBe($endDate)
+        ->and($room->fresh()->leader_user_id)->toBeNull()
+        ->and(EmployeeShiftOverride::where('user_id', $employee->id)->exists())->toBeFalse()
+        ->and($employee->tokens()->count())->toBe(0)
+        ->and($attendance->fresh())->not->toBeNull();
+
+    $this->withToken($plainToken)
+        ->getJson('/api/v1/user')
+        ->assertUnauthorized();
+
+    $this->postJson('/api/v1/login', [
+        'email' => $employee->email,
+        'password' => 'password',
+    ])->assertUnauthorized();
+
+    $this->actingAs($admin)
+        ->get(route('admin.manpower.index'))
+        ->assertOk()
+        ->assertSee('Arsip karyawan keluar')
+        ->assertSee($employee->name);
 });
 
 test('department-only placements are counted without requiring a room', function () {

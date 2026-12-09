@@ -30,6 +30,8 @@ beforeEach(function () {
         $table->string('role')->default('user');
         $table->string('id_karyawan')->nullable();
         $table->string('employment_type')->nullable();
+        $table->boolean('is_active')->default(true);
+        $table->date('employment_ended_at')->nullable();
         $table->timestamps();
     });
 
@@ -245,6 +247,45 @@ it('issues to all freelance and borongan employees while excluding organic and i
     expect(SalarySlip::count())->toBe(2)
         ->and(SalarySlip::whereIn('user_id', [$freelance->id, $borongan->id])->count())->toBe(2)
         ->and(Notification::count())->toBe(2);
+});
+
+it('allows final payroll for an exit date in the period but excludes earlier exits', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $leavingInPeriod = User::factory()->create([
+        'role' => 'user',
+        'employment_type' => 'freelance',
+        'is_active' => false,
+        'employment_ended_at' => '2026-11-10',
+    ]);
+    $leftBeforePeriod = User::factory()->create([
+        'role' => 'user',
+        'employment_type' => 'borongan',
+        'is_active' => false,
+        'employment_ended_at' => '2026-10-31',
+    ]);
+
+    foreach ([$leavingInPeriod, $leftBeforePeriod] as $employee) {
+        Absensi::create([
+            'user_id' => $employee->id,
+            'status' => 'hadir',
+            'status_approval' => 'approved',
+            'check_in_at' => '2026-11-10 08:00:00',
+            'base_salary' => 100000,
+            'final_salary' => 100000,
+        ]);
+    }
+
+    $this->actingAs($admin)
+        ->post(route('admin.salary-slips.issue'), [
+            'start_date' => '2026-11-01',
+            'end_date' => '2026-11-14',
+            'recipient_mode' => 'all',
+        ])
+        ->assertRedirect(route('admin.salary-slips.index'))
+        ->assertSessionHas('success');
+
+    expect(SalarySlip::where('user_id', $leavingInPeriod->id)->exists())->toBeTrue()
+        ->and(SalarySlip::where('user_id', $leftBeforePeriod->id)->exists())->toBeFalse();
 });
 
 it('does not issue a second slip whose period overlaps an existing slip', function () {

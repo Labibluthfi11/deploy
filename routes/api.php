@@ -59,7 +59,7 @@ Route::middleware('throttle:api')->prefix('v1')->group(function () {
     // PROTECTED ROUTES (Harus Login)
     // ==========================================
 
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', 'active.user'])->group(function () {
         
         // ========== AUTH & PROFILE ==========
         Route::post('/logout', [AuthController::class, 'logout']);

@@ -82,14 +82,14 @@ class AuthController extends Controller
                 'password' => 'required|string',
             ]);
 
-            if (!Auth::attempt($request->only('email', 'password'))) {
+            if (!Auth::attempt($request->only('email', 'password') + ['is_active' => true])) {
                 // JAWABAN SOPAN kalo email/pw salah
                 return response()->json([
                     'message' => 'Email atau Password yang Anda masukkan salah.'
                 ], 401);
             }
 
-            $user = User::where('email', $request->email)->firstOrFail();
+            $user = Auth::user();
             $token = $user->createToken('authToken')->plainTextToken;
             ActivityLog::log('Login User', "User: {$user->name}", "User login via API.");
 

@@ -4,10 +4,14 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Absensi;
+use App\Models\ActivityLog;
 use App\Models\Department;
+use App\Models\EmployeeShiftOverride;
 use App\Models\EmployeePlacement;
+use App\Models\EmployeeWorkAssignment;
 use App\Models\Room;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -113,7 +117,81 @@ class ManpowerController extends Controller
                 ->orderByDesc('ended_at')
                 ->limit(50)
                 ->get(),
+            'inactiveEmployees' => User::query()
+                ->where('is_active', false)
+                ->where(function ($query) {
+                    $query->whereNull('is_admin')->orWhere('is_admin', false);
+                })
+                ->whereNotIn('role', self::EXCLUDED_ROLES)
+                ->orderByDesc('employment_ended_at')
+                ->orderBy('name')
+                ->get(['id', 'name', 'id_karyawan', 'departemen', 'employment_ended_at']),
         ]);
+    }
+
+    public function endEmployment(Request $request, User $user): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        $data = $request->validate([
+            'employment_ended_at' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
+        ], [
+            'employment_ended_at.required' => 'Tanggal terakhir bekerja wajib diisi.',
+            'employment_ended_at.before_or_equal' => 'Tanggal terakhir bekerja tidak boleh di masa depan.',
+        ]);
+        $endDate = Carbon::createFromFormat('Y-m-d', $data['employment_ended_at'], 'Asia/Jakarta');
+
+        $employee = DB::transaction(function () use ($user, $endDate) {
+            $employee = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            abort_unless(
+                $employee->is_active
+                    && !$employee->is_admin
+                    && !in_array($employee->role, self::EXCLUDED_ROLES, true),
+                404
+            );
+
+            $employee->update([
+                'is_active' => false,
+                'employment_ended_at' => $endDate->toDateString(),
+            ]);
+
+            EmployeePlacement::query()
+                ->where('user_id', $employee->id)
+                ->whereNull('ended_at')
+                ->lockForUpdate()
+                ->get()
+                ->each(fn (EmployeePlacement $placement) => $placement->update([
+                    'ended_at' => $endDate->copy()->endOfDay(),
+                ]));
+
+            Room::query()
+                ->where('leader_user_id', $employee->id)
+                ->update(['leader_user_id' => null]);
+
+            EmployeeWorkAssignment::query()
+                ->where('user_id', $employee->id)
+                ->whereDate('effective_from', '<=', $endDate->toDateString())
+                ->where(function ($query) use ($endDate) {
+                    $query->whereNull('effective_until')
+                        ->orWhereDate('effective_until', '>=', $endDate->toDateString());
+                })
+                ->update(['effective_until' => $endDate->toDateString()]);
+
+            EmployeeShiftOverride::query()
+                ->where('user_id', $employee->id)
+                ->whereDate('work_date', '>', $endDate->toDateString())
+                ->delete();
+
+            $employee->tokens()->delete();
+
+            return $employee;
+        });
+
+        ActivityLog::log('End Employment', "Karyawan: {$employee->name}", [
+            'user_id' => $employee->id,
+            'employment_ended_at' => $endDate->toDateString(),
+        ]);
+
+        return back()->with('status', "Masa kerja {$employee->name} diakhiri. Riwayat dan data karyawan tetap tersimpan.");
     }
 
     public function storeDepartment(Request $request): RedirectResponse

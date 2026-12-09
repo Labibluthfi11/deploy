@@ -138,24 +138,27 @@
                                                 </span>
                                             </div>
                                         </div>
-                                        <form method="POST" action="{{ route('admin.manpower.assignment', $employee) }}" class="flex w-full gap-2 sm:w-auto" data-preserve-scroll>
-                                            @csrf
-                                            @method('PUT')
-                                            <select name="destination" aria-label="Ubah penempatan {{ $employee->name }}" class="min-w-0 flex-1 rounded-lg border-slate-200 py-2 text-xs text-slate-700 focus:border-indigo-500 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 sm:max-w-64">
-                                                <option value="pool">Pool Uji Coba</option>
-                                                @foreach ($departments as $targetDepartment)
-                                                    <option value="department:{{ $targetDepartment->id }}" @selected($employee->currentPlacement->department_id === $targetDepartment->id && $employee->currentPlacement->room_id === null)>
-                                                        {{ $targetDepartment->name }} · Langsung di departemen
-                                                    </option>
-                                                    @foreach ($targetDepartment->rooms as $targetRoom)
-                                                        <option value="room:{{ $targetRoom->id }}" @selected($employee->currentPlacement->room_id === $targetRoom->id)>
-                                                            {{ $targetDepartment->name }} · {{ $targetRoom->name }}
+                                        <div class="flex w-full flex-col gap-2 sm:w-auto">
+                                            <form method="POST" action="{{ route('admin.manpower.assignment', $employee) }}" class="flex w-full gap-2" data-preserve-scroll>
+                                                @csrf
+                                                @method('PUT')
+                                                <select name="destination" aria-label="Ubah penempatan {{ $employee->name }}" class="min-w-0 flex-1 rounded-lg border-slate-200 py-2 text-xs text-slate-700 focus:border-indigo-500 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 sm:max-w-64">
+                                                    <option value="pool">Pool Uji Coba</option>
+                                                    @foreach ($departments as $targetDepartment)
+                                                        <option value="department:{{ $targetDepartment->id }}" @selected($employee->currentPlacement->department_id === $targetDepartment->id && $employee->currentPlacement->room_id === null)>
+                                                            {{ $targetDepartment->name }} · Langsung di departemen
                                                         </option>
+                                                        @foreach ($targetDepartment->rooms as $targetRoom)
+                                                            <option value="room:{{ $targetRoom->id }}" @selected($employee->currentPlacement->room_id === $targetRoom->id)>
+                                                                {{ $targetDepartment->name }} · {{ $targetRoom->name }}
+                                                            </option>
+                                                        @endforeach
                                                     @endforeach
-                                                @endforeach
-                                            </select>
-                                            <button class="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500">Ubah</button>
-                                        </form>
+                                                </select>
+                                                <button class="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500">Ubah</button>
+                                            </form>
+                                            @include('admin.manpower.partials.end-employment-form', ['employee' => $employee])
+                                        </div>
                                     </div>
                                 @endforeach
                             </div>
@@ -266,6 +269,7 @@
                                                             </select>
                                                             <button class="shrink-0 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 dark:bg-indigo-600 dark:hover:bg-indigo-500">Ubah</button>
                                                         </form>
+                                                        @include('admin.manpower.partials.end-employment-form', ['employee' => $employee])
                                             </div>
                                         @empty
                                             <div class="px-4 py-8 text-center">
@@ -314,24 +318,27 @@
                                 <p class="text-xs text-slate-500 dark:text-slate-400">Departemen: {{ $employee->departemen ?: 'Belum dipilih' }}</p>
                             </div>
                             </div>
-                            @if ($departments->isEmpty())
-                            <p class="text-xs text-amber-700 dark:text-amber-300">Tambahkan departemen terlebih dahulu melalui Kelola Struktur.</p>
-                            @else
-                            <form method="POST" action="{{ route('admin.manpower.assignment', $employee) }}" class="flex w-full gap-2 sm:w-auto">
-                                @csrf
-                                @method('PUT')
-                                <select name="destination" required aria-label="Pilih penempatan untuk {{ $employee->name }}" class="min-w-0 flex-1 rounded-lg border-slate-200 py-2 text-xs text-slate-700 focus:border-indigo-500 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 sm:max-w-64">
-                                    <option value="">Pilih departemen atau ruangan</option>
-                                    @foreach ($departments as $targetDepartment)
-                                        <option value="department:{{ $targetDepartment->id }}">{{ $targetDepartment->name }} · Langsung di departemen</option>
-                                        @foreach ($targetDepartment->rooms as $targetRoom)
-                                            <option value="room:{{ $targetRoom->id }}">{{ $targetDepartment->name }} · {{ $targetRoom->name }}</option>
-                                        @endforeach
-                                    @endforeach
-                                </select>
-                                <button class="shrink-0 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700">Tempatkan</button>
-                            </form>
-                            @endif
+                            <div class="flex flex-col gap-2">
+                                @if ($departments->isEmpty())
+                                    <p class="text-xs text-amber-700 dark:text-amber-300">Tambahkan departemen terlebih dahulu melalui Kelola Struktur.</p>
+                                @else
+                                    <form method="POST" action="{{ route('admin.manpower.assignment', $employee) }}" class="flex w-full gap-2 sm:w-auto">
+                                        @csrf
+                                        @method('PUT')
+                                        <select name="destination" required aria-label="Pilih penempatan untuk {{ $employee->name }}" class="min-w-0 flex-1 rounded-lg border-slate-200 py-2 text-xs text-slate-700 focus:border-indigo-500 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 sm:max-w-64">
+                                            <option value="">Pilih departemen atau ruangan</option>
+                                            @foreach ($departments as $targetDepartment)
+                                                <option value="department:{{ $targetDepartment->id }}">{{ $targetDepartment->name }} · Langsung di departemen</option>
+                                                @foreach ($targetDepartment->rooms as $targetRoom)
+                                                    <option value="room:{{ $targetRoom->id }}">{{ $targetDepartment->name }} · {{ $targetRoom->name }}</option>
+                                                @endforeach
+                                            @endforeach
+                                        </select>
+                                        <button class="shrink-0 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700">Tempatkan</button>
+                                    </form>
+                                @endif
+                                @include('admin.manpower.partials.end-employment-form', ['employee' => $employee])
+                            </div>
                         </div>
                     @empty
                         <div class="rounded-xl border border-dashed border-amber-200 bg-amber-50/50 py-8 text-center dark:border-amber-900 dark:bg-amber-950/20">
@@ -459,6 +466,39 @@
         </section>
 
         <section class="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
+            <div class="border-b border-slate-100 px-5 py-4 dark:border-slate-700 sm:px-6">
+                <h2 class="font-bold text-slate-900 dark:text-white">Arsip karyawan keluar</h2>
+                <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Akun nonaktif tidak muncul di operasional. Data absensi dan payroll tetap tersimpan.</p>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="min-w-full text-left text-sm">
+                    <thead class="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500 dark:bg-slate-900/60 dark:text-slate-400">
+                        <tr>
+                            <th class="px-5 py-3">Karyawan</th>
+                            <th class="px-5 py-3">ID karyawan</th>
+                            <th class="px-5 py-3">Departemen</th>
+                            <th class="px-5 py-3">Hari terakhir bekerja</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                        @forelse ($inactiveEmployees as $employee)
+                            <tr>
+                                <td class="whitespace-nowrap px-5 py-3 font-semibold text-slate-800 dark:text-slate-200">{{ $employee->name }}</td>
+                                <td class="whitespace-nowrap px-5 py-3 text-slate-600 dark:text-slate-300">{{ $employee->id_karyawan ?: '—' }}</td>
+                                <td class="whitespace-nowrap px-5 py-3 text-slate-600 dark:text-slate-300">{{ $employee->departemen ?: '—' }}</td>
+                                <td class="whitespace-nowrap px-5 py-3 text-slate-500 dark:text-slate-400">{{ $employee->employment_ended_at?->format('d M Y') ?: '—' }}</td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="4" class="px-5 py-8 text-center text-sm text-slate-500 dark:text-slate-400">Belum ada karyawan diarsipkan.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
             <div class="flex flex-col gap-2 border-b border-slate-100 px-5 py-4 dark:border-slate-700 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div>
                 <h2 class="font-bold text-slate-900 dark:text-white">Riwayat penempatan</h2>
@@ -515,7 +555,7 @@
                     <i class="fas fa-trash"></i>
                 </span>
                 <div>
-                    <h2 id="manpower-delete-title" class="text-lg font-bold">Yakin ingin menghapus?</h2>
+                    <h2 id="manpower-delete-title" class="text-lg font-bold">Yakin ingin melanjutkan?</h2>
                     <p id="manpower-delete-message" class="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300"></p>
                 </div>
             </div>
@@ -524,7 +564,7 @@
                     Batal
                 </button>
                 <button id="manpower-delete-confirm" type="button" class="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-700 disabled:cursor-wait disabled:opacity-60">
-                    Ya, hapus
+                    Konfirmasi
                 </button>
             </div>
         </form>
@@ -534,6 +574,7 @@
         <script nonce="{{ config('app.csp_nonce') }}">
             var deleteDialog = document.getElementById('manpower-delete-dialog');
             var deleteMessage = document.getElementById('manpower-delete-message');
+            var deleteTitle = document.getElementById('manpower-delete-title');
             var deleteConfirmButton = document.getElementById('manpower-delete-confirm');
             var pendingDeleteForm = null;
             var departmentSelectedClasses = ['border-indigo-500', 'bg-indigo-50', 'ring-2', 'ring-indigo-500/20', 'dark:border-indigo-400', 'dark:bg-indigo-950/40'];
@@ -581,6 +622,8 @@
                     event.preventDefault();
                     pendingDeleteForm = form;
                     deleteMessage.textContent = form.dataset.confirm;
+                    deleteTitle.textContent = form.dataset.confirmTitle || 'Yakin ingin melanjutkan?';
+                    deleteConfirmButton.textContent = form.dataset.confirmButton || 'Konfirmasi';
                     deleteDialog.showModal();
                     return;
                 }

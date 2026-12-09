@@ -31,6 +31,20 @@ test('users can not authenticate with invalid password', function () {
     $this->assertGuest();
 });
 
+test('inactive users cannot authenticate', function () {
+    User::factory()->create([
+        'email' => 'inactive@example.com',
+        'is_active' => false,
+    ]);
+
+    $this->post('/login', [
+        'email' => 'inactive@example.com',
+        'password' => 'password',
+    ])->assertSessionHasErrors('email');
+
+    $this->assertGuest();
+});
+
 test('users can logout', function () {
     $user = User::factory()->create();
 

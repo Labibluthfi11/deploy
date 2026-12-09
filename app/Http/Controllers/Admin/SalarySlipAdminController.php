@@ -30,7 +30,11 @@ class SalarySlipAdminController extends Controller
         $data = $this->validatedInput($request);
         $startDate = Carbon::createFromFormat('Y-m-d', $data['start_date']);
         $endDate = Carbon::createFromFormat('Y-m-d', $data['end_date']);
-        $users = $salarySlipService->recipients($data['recipient_mode'], $data['user_ids'] ?? []);
+        $users = $salarySlipService->recipients(
+            $data['recipient_mode'],
+            $data['user_ids'] ?? [],
+            $startDate
+        );
 
         $existingSlips = SalarySlip::query()
             ->whereIn('user_id', $users->pluck('id'))
@@ -71,7 +75,7 @@ class SalarySlipAdminController extends Controller
         });
 
         return view('admin.salary-slips.index', [
-            'users' => $salarySlipService->eligibleUsers(),
+            'users' => $salarySlipService->eligibleUsers($startDate),
             'previewRows' => $previewRows,
             'formData' => $data,
             'periodStart' => $startDate,
@@ -91,7 +95,11 @@ class SalarySlipAdminController extends Controller
         $data = $this->validatedInput($request);
         $startDate = Carbon::createFromFormat('Y-m-d', $data['start_date']);
         $endDate = Carbon::createFromFormat('Y-m-d', $data['end_date']);
-        $users = $salarySlipService->recipients($data['recipient_mode'], $data['user_ids'] ?? []);
+        $users = $salarySlipService->recipients(
+            $data['recipient_mode'],
+            $data['user_ids'] ?? [],
+            $startDate
+        );
         $issuedCount = 0;
         $skippedCount = 0;
         $pendingOvertimeCount = 0;
@@ -106,7 +114,15 @@ class SalarySlipAdminController extends Controller
             &$pendingOvertimeCount
         ) {
             foreach ($users as $user) {
-                User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+                $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+                if (
+                    !$lockedUser->is_active
+                    && (!$lockedUser->employment_ended_at
+                        || $lockedUser->employment_ended_at->lt($startDate->toDateString()))
+                ) {
+                    $skippedCount++;
+                    continue;
+                }
 
                 $pendingOvertime = Absensi::query()
                     ->where('user_id', $user->id)

@@ -16,15 +16,15 @@ Route::get('/', function () {
 
 Route::get('/dashboard', function () {
     return redirect()->route('admin.absensi.index');
-})->middleware(['auth', 'verified'])->name('dashboard');
+})->middleware(['auth', 'active.user', 'verified'])->name('dashboard');
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'active.user'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 });
 
-Route::middleware(['auth', 'admin', \App\Http\Middleware\ActivityLogMiddleware::class])->prefix('admin')->group(function () {
+Route::middleware(['auth', 'active.user', 'admin', \App\Http\Middleware\ActivityLogMiddleware::class])->prefix('admin')->group(function () {
 
     Route::get('/manpower', [ManpowerController::class, 'index'])->name('admin.manpower.index');
     Route::post('/manpower/departments', [ManpowerController::class, 'storeDepartment'])->name('admin.manpower.departments.store');
@@ -35,6 +35,7 @@ Route::middleware(['auth', 'admin', \App\Http\Middleware\ActivityLogMiddleware::
     Route::put('/manpower/rooms/{room}/leader', [ManpowerController::class, 'updateRoomLeader'])->name('admin.manpower.rooms.leader.update');
     Route::delete('/manpower/rooms/{room}', [ManpowerController::class, 'destroyRoom'])->name('admin.manpower.rooms.destroy');
     Route::put('/manpower/employees/{user}/assignment', [ManpowerController::class, 'assign'])->name('admin.manpower.assignment');
+    Route::put('/manpower/employees/{user}/end-employment', [ManpowerController::class, 'endEmployment'])->name('admin.manpower.employees.end-employment');
 
     Route::prefix('salary-slips')->name('admin.salary-slips.')->group(function () {
         Route::get('/', [SalarySlipAdminController::class, 'index'])->name('index');

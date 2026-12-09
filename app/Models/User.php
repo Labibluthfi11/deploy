@@ -27,6 +27,8 @@ class User extends Authenticatable
         'sisa_cuti',           
         'total_cuti_diambil',  
         'tahun_cuti',
+        'is_active',
+        'employment_ended_at',
         
     ];
 
@@ -46,6 +48,8 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_admin' => 'boolean', 
+            'is_active' => 'boolean',
+            'employment_ended_at' => 'date',
         ];
     }
 
