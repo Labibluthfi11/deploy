@@ -2,6 +2,10 @@
 
 namespace App\Providers;
 
+use App\Contracts\FirebaseAccessTokenProvider;
+use App\Models\Notification;
+use App\Observers\NotificationObserver;
+use App\Services\Firebase\GoogleServiceAccountAccessTokenProvider;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -11,7 +15,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(
+            FirebaseAccessTokenProvider::class,
+            GoogleServiceAccountAccessTokenProvider::class
+        );
     }
 
     /**
@@ -19,6 +26,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Notification::observe(NotificationObserver::class);
+
         if ($this->app->environment('production')) {
             \Illuminate\Support\Facades\URL::forceScheme('https');
         }
