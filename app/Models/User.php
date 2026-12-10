@@ -29,6 +29,7 @@ class User extends Authenticatable
         'tahun_cuti',
         'is_active',
         'employment_ended_at',
+        'employment_end_snapshot',
         
     ];
 
@@ -40,6 +41,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'employment_end_snapshot',
     ];
 
     protected function casts(): array
@@ -50,6 +52,7 @@ class User extends Authenticatable
             'is_admin' => 'boolean', 
             'is_active' => 'boolean',
             'employment_ended_at' => 'date',
+            'employment_end_snapshot' => 'array',
         ];
     }
 

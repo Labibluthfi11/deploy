@@ -489,13 +489,32 @@
                                 <td class="whitespace-nowrap px-5 py-3 text-slate-600 dark:text-slate-300">{{ $employee->departemen ?: '—' }}</td>
                                 <td class="whitespace-nowrap px-5 py-3 text-slate-500 dark:text-slate-400">{{ $employee->employment_ended_at?->format('d M Y') ?: '—' }}</td>
                                 <td class="whitespace-nowrap px-5 py-3">
-                                    <a
-                                        href="{{ route('admin.absensi.user', $employee) }}"
-                                        class="inline-flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
-                                    >
-                                        <i class="fas fa-eye"></i>
-                                        Detail
-                                    </a>
+                                    <div class="flex items-center gap-2">
+                                        <a
+                                            href="{{ route('admin.absensi.user', $employee) }}"
+                                            class="inline-flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+                                        >
+                                            <i class="fas fa-eye"></i>
+                                            Detail
+                                        </a>
+                                        @if ($employee->employment_end_snapshot)
+                                            <form
+                                                method="POST"
+                                                action="{{ route('admin.manpower.employees.restore-employment', $employee) }}"
+                                                data-preserve-scroll
+                                                data-confirm="Pulihkan {{ $employee->name }} menjadi karyawan aktif? Data operasional hanya dikembalikan jika belum berubah sejak pengakhiran. Karyawan harus login kembali."
+                                                data-confirm-title="Pulihkan karyawan?"
+                                                data-confirm-button="Ya, pulihkan"
+                                            >
+                                                @csrf
+                                                @method('PUT')
+                                                <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20">
+                                                    <i class="fas fa-rotate-left"></i>
+                                                    Pulihkan
+                                                </button>
+                                            </form>
+                                        @endif
+                                    </div>
                                 </td>
                             </tr>
                         @empty
@@ -506,6 +525,11 @@
                     </tbody>
                 </table>
             </div>
+            @if ($inactiveEmployees->contains(fn ($employee) => !$employee->employment_end_snapshot))
+                <p class="border-t border-slate-100 px-5 py-3 text-xs text-amber-700 dark:border-slate-700 dark:text-amber-300">
+                    Arsip lama tanpa snapshot tidak dapat dipulihkan otomatis. Periksa dan atur kembali penempatan serta jadwalnya secara manual.
+                </p>
+            @endif
         </section>
 
         <section class="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">

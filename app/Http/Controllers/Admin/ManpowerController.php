@@ -125,7 +125,7 @@ class ManpowerController extends Controller
                 ->whereNotIn('role', self::EXCLUDED_ROLES)
                 ->orderByDesc('employment_ended_at')
                 ->orderBy('name')
-                ->get(['id', 'name', 'id_karyawan', 'departemen', 'employment_ended_at']),
+                ->get(['id', 'name', 'id_karyawan', 'departemen', 'employment_ended_at', 'employment_end_snapshot']),
         ]);
     }
 
@@ -149,9 +149,56 @@ class ManpowerController extends Controller
                 404
             );
 
+            $snapshot = [
+                'is_active' => (bool) $employee->is_active,
+                'employment_ended_at' => $employee->employment_ended_at?->toDateString(),
+                'ended_at' => $endDate->toDateString(),
+                'placements' => EmployeePlacement::query()
+                    ->where('user_id', $employee->id)
+                    ->whereNull('ended_at')
+                    ->lockForUpdate()
+                    ->get(['id', 'ended_at'])
+                    ->map(fn (EmployeePlacement $placement) => [
+                        'id' => $placement->id,
+                        'ended_at' => $placement->ended_at?->toDateTimeString(),
+                    ])
+                    ->all(),
+                'work_assignments' => EmployeeWorkAssignment::query()
+                    ->where('user_id', $employee->id)
+                    ->whereDate('effective_from', '<=', $endDate->toDateString())
+                    ->where(function ($query) use ($endDate) {
+                        $query->whereNull('effective_until')
+                            ->orWhereDate('effective_until', '>=', $endDate->toDateString());
+                    })
+                    ->lockForUpdate()
+                    ->get(['id', 'effective_until'])
+                    ->map(fn (EmployeeWorkAssignment $assignment) => [
+                        'id' => $assignment->id,
+                        'effective_until' => $assignment->effective_until?->toDateString(),
+                    ])
+                    ->all(),
+                'room_leaders' => Room::query()
+                    ->where('leader_user_id', $employee->id)
+                    ->lockForUpdate()
+                    ->get(['id', 'leader_user_id'])
+                    ->map(fn (Room $room) => [
+                        'id' => $room->id,
+                        'leader_user_id' => $room->leader_user_id,
+                    ])
+                    ->all(),
+                'shift_overrides' => DB::table('employee_shift_overrides')
+                    ->where('user_id', $employee->id)
+                    ->whereDate('work_date', '>', $endDate->toDateString())
+                    ->lockForUpdate()
+                    ->get()
+                    ->map(fn ($override) => (array) $override)
+                    ->all(),
+            ];
+
             $employee->update([
                 'is_active' => false,
                 'employment_ended_at' => $endDate->toDateString(),
+                'employment_end_snapshot' => $snapshot,
             ]);
 
             EmployeePlacement::query()
@@ -192,6 +239,164 @@ class ManpowerController extends Controller
         ]);
 
         return back()->with('status', "Masa kerja {$employee->name} diakhiri. Riwayat dan data karyawan tetap tersimpan.");
+    }
+
+    public function restoreEmployment(Request $request, User $user): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+
+        $result = DB::transaction(function () use ($user) {
+            $employee = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+            abort_unless(
+                !$employee->is_active
+                    && !$employee->is_admin
+                    && !in_array($employee->role, self::EXCLUDED_ROLES, true),
+                404
+            );
+
+            $snapshot = $employee->employment_end_snapshot;
+            if (!is_array($snapshot) || empty($snapshot['ended_at'])) {
+                throw ValidationException::withMessages([
+                    'restore' => 'Arsip ini dibuat sebelum fitur pemulihan tersedia. Periksa dan pulihkan penempatan secara manual.',
+                ]);
+            }
+
+            $hasActivePlacement = EmployeePlacement::query()
+                ->where('user_id', $employee->id)
+                ->whereNull('ended_at')
+                ->exists();
+            if ($hasActivePlacement && !empty($snapshot['placements'])) {
+                throw ValidationException::withMessages([
+                    'restore' => 'Pemulihan dibatalkan karena karyawan sudah memiliki penempatan aktif. Periksa perubahan terbaru terlebih dahulu.',
+                ]);
+            }
+
+            foreach ($snapshot['placements'] ?? [] as $placementSnapshot) {
+                $placement = EmployeePlacement::query()
+                    ->where('user_id', $employee->id)
+                    ->whereKey($placementSnapshot['id'])
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$placement || $placement->ended_at?->toDateString() !== $snapshot['ended_at']) {
+                    throw ValidationException::withMessages([
+                        'restore' => 'Pemulihan dibatalkan karena riwayat penempatan sudah berubah. Periksa data karyawan terlebih dahulu.',
+                    ]);
+                }
+            }
+
+            foreach ($snapshot['work_assignments'] ?? [] as $assignmentSnapshot) {
+                $assignment = EmployeeWorkAssignment::query()
+                    ->where('user_id', $employee->id)
+                    ->whereKey($assignmentSnapshot['id'])
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$assignment || $assignment->effective_until?->toDateString() !== $snapshot['ended_at']) {
+                    throw ValidationException::withMessages([
+                        'restore' => 'Pemulihan dibatalkan karena jadwal kerja sudah berubah. Periksa data karyawan terlebih dahulu.',
+                    ]);
+                }
+
+                $originalEffectiveUntil = $assignmentSnapshot['effective_until'];
+                $hasOverlappingAssignment = EmployeeWorkAssignment::query()
+                    ->where('user_id', $employee->id)
+                    ->where('id', '!=', $assignment->id)
+                    ->whereDate('effective_from', '<=', $originalEffectiveUntil ?? '9999-12-31')
+                    ->where(function ($query) use ($assignment) {
+                        $query->whereNull('effective_until')
+                            ->orWhereDate('effective_until', '>=', $assignment->effective_from->toDateString());
+                    })
+                    ->exists();
+
+                if ($hasOverlappingAssignment) {
+                    throw ValidationException::withMessages([
+                        'restore' => 'Pemulihan dibatalkan karena ada jadwal kerja lain yang bertabrakan. Periksa jadwal sebelum mencoba lagi.',
+                    ]);
+                }
+            }
+
+            foreach ($snapshot['room_leaders'] ?? [] as $leaderSnapshot) {
+                $room = Room::query()->whereKey($leaderSnapshot['id'])->lockForUpdate()->first();
+                if (!$room) {
+                    throw ValidationException::withMessages([
+                        'restore' => 'Pemulihan dibatalkan karena ruangan asal sudah tidak tersedia. Periksa struktur manpower terlebih dahulu.',
+                    ]);
+                }
+
+                if (
+                    $room->leader_user_id !== null
+                    && (int) $room->leader_user_id !== (int) $leaderSnapshot['leader_user_id']
+                ) {
+                    throw ValidationException::withMessages([
+                        'restore' => 'Pemulihan dibatalkan karena leader ruangan asal sudah berubah. Periksa penempatan sebelum mencoba lagi.',
+                    ]);
+                }
+            }
+
+            foreach ($snapshot['shift_overrides'] ?? [] as $overrideSnapshot) {
+                $exists = DB::table('employee_shift_overrides')
+                    ->where('user_id', $employee->id)
+                    ->whereDate('work_date', $overrideSnapshot['work_date'])
+                    ->exists();
+
+                if ($exists) {
+                    throw ValidationException::withMessages([
+                        'restore' => 'Pemulihan dibatalkan karena jadwal khusus pada tanggal yang sama sudah dibuat. Periksa jadwal sebelum mencoba lagi.',
+                    ]);
+                }
+            }
+
+            foreach ($snapshot['placements'] ?? [] as $placementSnapshot) {
+                EmployeePlacement::query()
+                    ->where('user_id', $employee->id)
+                    ->whereKey($placementSnapshot['id'])
+                    ->update(['ended_at' => $placementSnapshot['ended_at']]);
+            }
+
+            foreach ($snapshot['work_assignments'] ?? [] as $assignmentSnapshot) {
+                EmployeeWorkAssignment::query()
+                    ->where('user_id', $employee->id)
+                    ->whereKey($assignmentSnapshot['id'])
+                    ->update(['effective_until' => $assignmentSnapshot['effective_until']]);
+            }
+
+            foreach ($snapshot['room_leaders'] ?? [] as $leaderSnapshot) {
+                Room::query()
+                    ->whereKey($leaderSnapshot['id'])
+                    ->whereNull('leader_user_id')
+                    ->update(['leader_user_id' => $leaderSnapshot['leader_user_id']]);
+            }
+
+            foreach ($snapshot['shift_overrides'] ?? [] as $overrideSnapshot) {
+                unset($overrideSnapshot['id']);
+                DB::table('employee_shift_overrides')->insert($overrideSnapshot);
+            }
+
+            $employee->update([
+                'is_active' => $snapshot['is_active'],
+                'employment_ended_at' => $snapshot['employment_ended_at'],
+                'employment_end_snapshot' => null,
+            ]);
+
+            ActivityLog::log('Restore Employment', "Karyawan: {$employee->name}", [
+                'user_id' => $employee->id,
+                'employment_ended_at' => $snapshot['ended_at'],
+                'restored' => [
+                    'placements' => count($snapshot['placements'] ?? []),
+                    'work_assignments' => count($snapshot['work_assignments'] ?? []),
+                    'room_leaders' => count($snapshot['room_leaders'] ?? []),
+                    'shift_overrides' => count($snapshot['shift_overrides'] ?? []),
+                ],
+            ]);
+
+            return $employee;
+        });
+
+        return back()->with(
+            'status',
+            "Akun {$result->name} berhasil dipulihkan. Karyawan perlu login kembali karena token lama telah dicabut."
+        );
     }
 
     public function storeDepartment(Request $request): RedirectResponse

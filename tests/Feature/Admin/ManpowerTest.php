@@ -204,6 +204,7 @@ test('ending employment deactivates access and preserves employee history', func
 
     expect($employee->fresh()->is_active)->toBeFalse()
         ->and($employee->fresh()->employment_ended_at->toDateString())->toBe($endDate)
+        ->and($employee->fresh()->employment_end_snapshot)->toBeArray()
         ->and($placement->fresh()->ended_at)->not->toBeNull()
         ->and($workAssignment->fresh()->effective_until->toDateString())->toBe($endDate)
         ->and($room->fresh()->leader_user_id)->toBeNull()
@@ -227,6 +228,67 @@ test('ending employment deactivates access and preserves employee history', func
         ->assertSee($employee->name)
         ->assertSee(route('admin.absensi.user', $employee), false)
         ->assertSee('Detail');
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.employees.restore-employment', $employee))
+        ->assertRedirect()
+        ->assertSessionHas('status');
+
+    expect($employee->fresh()->is_active)->toBeTrue()
+        ->and($employee->fresh()->employment_ended_at)->toBeNull()
+        ->and($employee->fresh()->employment_end_snapshot)->toBeNull()
+        ->and($placement->fresh()->ended_at)->toBeNull()
+        ->and($workAssignment->fresh()->effective_until)->toBeNull()
+        ->and($room->fresh()->leader_user_id)->toBe($employee->id)
+        ->and(EmployeeShiftOverride::where('user_id', $employee->id)->whereDate('work_date', today()->addDay())->exists())->toBeTrue()
+        ->and($employee->tokens()->count())->toBe(0);
+});
+
+test('restoring employment does not overwrite assignments changed after ending employment', function () {
+    $department = Department::create(['name' => 'Restore Conflict']);
+    $room = Room::create(['department_id' => $department->id, 'name' => 'Restore Room']);
+    $admin = manpowerUser(['role' => 'super_admin']);
+    $employee = manpowerUser();
+    $newLeader = manpowerUser();
+    $oldPlacement = EmployeePlacement::create([
+        'user_id' => $employee->id,
+        'department_id' => $department->id,
+        'room_id' => $room->id,
+        'assigned_by' => $admin->id,
+        'started_at' => now()->subDay(),
+    ]);
+    $room->update(['leader_user_id' => $employee->id]);
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.employees.end-employment', $employee), [
+            'employment_ended_at' => today()->toDateString(),
+        ])
+        ->assertRedirect();
+
+    $room->update(['leader_user_id' => $newLeader->id]);
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.employees.restore-employment', $employee))
+        ->assertSessionHasErrors('restore');
+
+    expect($employee->fresh()->is_active)->toBeFalse()
+        ->and($oldPlacement->fresh()->ended_at)->not->toBeNull()
+        ->and($room->fresh()->leader_user_id)->toBe($newLeader->id)
+        ->and($employee->fresh()->employment_end_snapshot)->toBeArray();
+});
+
+test('does not automatically restore archived employees without an end snapshot', function () {
+    $admin = manpowerUser(['role' => 'super_admin']);
+    $employee = manpowerUser([
+        'is_active' => false,
+        'employment_ended_at' => today()->subDay()->toDateString(),
+    ]);
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.employees.restore-employment', $employee))
+        ->assertSessionHasErrors('restore');
+
+    expect($employee->fresh()->is_active)->toBeFalse();
 });
 
 test('active employee dashboards and recap lists exclude archived users', function () {

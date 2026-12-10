@@ -36,6 +36,7 @@ Route::middleware(['auth', 'active.user', 'admin', \App\Http\Middleware\Activity
     Route::delete('/manpower/rooms/{room}', [ManpowerController::class, 'destroyRoom'])->name('admin.manpower.rooms.destroy');
     Route::put('/manpower/employees/{user}/assignment', [ManpowerController::class, 'assign'])->name('admin.manpower.assignment');
     Route::put('/manpower/employees/{user}/end-employment', [ManpowerController::class, 'endEmployment'])->name('admin.manpower.employees.end-employment');
+    Route::put('/manpower/employees/{user}/restore-employment', [ManpowerController::class, 'restoreEmployment'])->name('admin.manpower.employees.restore-employment');
 
     Route::prefix('salary-slips')->name('admin.salary-slips.')->group(function () {
         Route::get('/', [SalarySlipAdminController::class, 'index'])->name('index');
