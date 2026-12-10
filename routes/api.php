@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\ForgotPasswordController;
 use App\Http\Controllers\Api\ScheduledLemburController;
 use App\Http\Controllers\Api\KpiIntegrationController;
 use App\Http\Controllers\Api\DepartmentController;
+use App\Http\Controllers\Api\DeviceTokenController;
 
 /*
 |--------------------------------------------------------------------------
@@ -120,6 +121,12 @@ Route::middleware('throttle:api')->prefix('v1')->group(function () {
         Route::get('/notifications', [NotificationController::class, 'index']);
         Route::put('/notifications/{id}/read', [NotificationController::class, 'markAsRead'])
             ->middleware('throttle:30,1');
+
+        // ========== FCM DEVICE TOKENS ==========
+        Route::put('/device-tokens', [DeviceTokenController::class, 'store'])
+            ->middleware('throttle:10,1');
+        Route::delete('/device-tokens', [DeviceTokenController::class, 'destroy'])
+            ->middleware('throttle:10,1');
         
         // ✅ Notification store - KHUSUS ADMIN!
         Route::post('/notifications', [NotificationController::class, 'store'])

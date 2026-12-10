@@ -78,6 +78,11 @@ public static function cutiYangMemotong(): array
         return $this->hasMany(Absensi::class);
     }
 
+    public function deviceTokens(): HasMany
+    {
+        return $this->hasMany(UserDeviceToken::class);
+    }
+
     public function workAssignments(): HasMany
     {
         return $this->hasMany(EmployeeWorkAssignment::class);
