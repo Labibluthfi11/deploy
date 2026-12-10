@@ -277,18 +277,31 @@ test('restoring employment does not overwrite assignments changed after ending e
         ->and($employee->fresh()->employment_end_snapshot)->toBeArray();
 });
 
-test('does not automatically restore archived employees without an end snapshot', function () {
+test('restores legacy archived employee and latest placement when it is safe', function () {
     $admin = manpowerUser(['role' => 'super_admin']);
+    $department = Department::create(['name' => 'Legacy Restore']);
+    $room = Room::create(['department_id' => $department->id, 'name' => 'Legacy Room']);
     $employee = manpowerUser([
         'is_active' => false,
         'employment_ended_at' => today()->subDay()->toDateString(),
     ]);
+    $placement = EmployeePlacement::create([
+        'user_id' => $employee->id,
+        'department_id' => $department->id,
+        'room_id' => $room->id,
+        'assigned_by' => $admin->id,
+        'started_at' => today()->subDays(10)->startOfDay(),
+        'ended_at' => today()->subDay()->endOfDay(),
+    ]);
 
     $this->actingAs($admin)
         ->put(route('admin.manpower.employees.restore-employment', $employee))
-        ->assertSessionHasErrors('restore');
+        ->assertRedirect()
+        ->assertSessionHas('status');
 
-    expect($employee->fresh()->is_active)->toBeFalse();
+    expect($employee->fresh()->is_active)->toBeTrue()
+        ->and($employee->fresh()->employment_ended_at)->toBeNull()
+        ->and($placement->fresh()->ended_at)->toBeNull();
 });
 
 test('active employee dashboards and recap lists exclude archived users', function () {

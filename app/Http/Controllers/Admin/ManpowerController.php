@@ -256,9 +256,49 @@ class ManpowerController extends Controller
 
             $snapshot = $employee->employment_end_snapshot;
             if (!is_array($snapshot) || empty($snapshot['ended_at'])) {
-                throw ValidationException::withMessages([
-                    'restore' => 'Arsip ini dibuat sebelum fitur pemulihan tersedia. Periksa dan pulihkan penempatan secara manual.',
+                $endedDate = $employee->employment_ended_at?->toDateString();
+                if (!$endedDate) {
+                    throw ValidationException::withMessages([
+                        'restore' => 'Tanggal pengakhiran tidak tersedia. Periksa data karyawan sebelum memulihkan akun.',
+                    ]);
+                }
+
+                $hasActivePlacement = EmployeePlacement::query()
+                    ->where('user_id', $employee->id)
+                    ->whereNull('ended_at')
+                    ->exists();
+                $placementToRestore = null;
+                if (!$hasActivePlacement) {
+                    $placementToRestore = EmployeePlacement::query()
+                        ->where('user_id', $employee->id)
+                        ->whereDate('ended_at', $endedDate)
+                        ->orderByDesc('started_at')
+                        ->lockForUpdate()
+                        ->get()
+                        ->first(fn (EmployeePlacement $placement) => $placement->ended_at?->format('H:i:s') === '23:59:59');
+                }
+
+                if ($placementToRestore) {
+                    $placementToRestore->update(['ended_at' => null]);
+                }
+
+                $employee->update([
+                    'is_active' => true,
+                    'employment_ended_at' => null,
                 ]);
+
+                ActivityLog::log('Restore Legacy Employment', "Karyawan: {$employee->name}", [
+                    'user_id' => $employee->id,
+                    'employment_ended_at' => $endedDate,
+                    'restored_placement_id' => $placementToRestore?->id,
+                    'manual_review_required' => ['work_assignments', 'shift_overrides', 'room_leader'],
+                ]);
+
+                return [
+                    'employee' => $employee,
+                    'legacy' => true,
+                    'placement_restored' => $placementToRestore !== null,
+                ];
             }
 
             $hasActivePlacement = EmployeePlacement::query()
@@ -390,12 +430,27 @@ class ManpowerController extends Controller
                 ],
             ]);
 
-            return $employee;
+            return [
+                'employee' => $employee,
+                'legacy' => false,
+                'placement_restored' => count($snapshot['placements'] ?? []) > 0,
+            ];
         });
+
+        if ($result['legacy']) {
+            $placementMessage = $result['placement_restored']
+                ? ' Penempatan terakhir yang dikenali ikut dipulihkan.'
+                : ' Penempatan tidak dapat dikenali dengan aman dan perlu diatur manual.';
+
+            return back()->with(
+                'status',
+                "Akun {$result['employee']->name} berhasil dipulihkan.{$placementMessage} Jadwal kerja, jadwal khusus, dan leader ruangan wajib diperiksa manual. Karyawan perlu login kembali."
+            );
+        }
 
         return back()->with(
             'status',
-            "Akun {$result->name} berhasil dipulihkan. Karyawan perlu login kembali karena token lama telah dicabut."
+            "Akun {$result['employee']->name} berhasil dipulihkan. Karyawan perlu login kembali karena token lama telah dicabut."
         );
     }
 

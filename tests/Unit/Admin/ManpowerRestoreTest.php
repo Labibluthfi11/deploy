@@ -166,3 +166,40 @@ it('restores a mistakenly ended employee and the unchanged operational state', f
             ->whereDate('work_date', '2026-12-12')
             ->exists())->toBeTrue();
 });
+
+it('restores a legacy archived account and a recognizable last placement', function () {
+    $admin = User::create([
+        'name' => 'Legacy Restore Admin',
+        'email' => 'legacy-admin@example.com',
+        'password' => 'password',
+        'role' => 'super_admin',
+    ]);
+    $employee = User::create([
+        'name' => 'Legacy Restore Employee',
+        'email' => 'legacy-employee@example.com',
+        'password' => 'password',
+        'role' => 'user',
+        'is_active' => false,
+        'employment_ended_at' => '2026-12-10',
+    ]);
+    $room = Room::create(['leader_user_id' => null]);
+    $placement = EmployeePlacement::create([
+        'user_id' => $employee->id,
+        'department_id' => 1,
+        'room_id' => $room->id,
+        'assigned_by' => $admin->id,
+        'started_at' => '2026-12-01 09:00:00',
+        'ended_at' => '2026-12-10 23:59:59',
+    ]);
+
+    $this->actingAs($admin);
+    $request = Request::create('/admin/manpower/employees/' . $employee->id . '/restore-employment', 'PUT');
+    $request->setUserResolver(fn () => $admin);
+
+    $response = app(ManpowerController::class)->restoreEmployment($request, $employee);
+
+    expect($response->getStatusCode())->toBe(302)
+        ->and($employee->fresh()->is_active)->toBeTrue()
+        ->and($employee->fresh()->employment_ended_at)->toBeNull()
+        ->and($placement->fresh()->ended_at)->toBeNull();
+});

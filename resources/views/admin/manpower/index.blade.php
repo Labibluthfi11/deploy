@@ -497,23 +497,23 @@
                                             <i class="fas fa-eye"></i>
                                             Detail
                                         </a>
-                                        @if ($employee->employment_end_snapshot)
-                                            <form
-                                                method="POST"
-                                                action="{{ route('admin.manpower.employees.restore-employment', $employee) }}"
-                                                data-preserve-scroll
-                                                data-confirm="Pulihkan {{ $employee->name }} menjadi karyawan aktif? Data operasional hanya dikembalikan jika belum berubah sejak pengakhiran. Karyawan harus login kembali."
-                                                data-confirm-title="Pulihkan karyawan?"
-                                                data-confirm-button="Ya, pulihkan"
-                                            >
-                                                @csrf
-                                                @method('PUT')
-                                                <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20">
-                                                    <i class="fas fa-rotate-left"></i>
-                                                    Pulihkan
-                                                </button>
-                                            </form>
-                                        @endif
+                                        <form
+                                            method="POST"
+                                            action="{{ route('admin.manpower.employees.restore-employment', $employee) }}"
+                                            data-preserve-scroll
+                                            data-confirm="{{ $employee->employment_end_snapshot
+                                                ? "Pulihkan {$employee->name} menjadi karyawan aktif? Data operasional hanya dikembalikan jika belum berubah sejak pengakhiran. Karyawan harus login kembali."
+                                                : "Pulihkan akun {$employee->name}? Arsip lama hanya dapat memulihkan penempatan yang masih bisa dikenali. Jadwal kerja, jadwal khusus, dan leader ruangan harus diperiksa manual." }}"
+                                            data-confirm-title="Pulihkan karyawan?"
+                                            data-confirm-button="Ya, pulihkan"
+                                        >
+                                            @csrf
+                                            @method('PUT')
+                                            <button type="submit" class="inline-flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20">
+                                                <i class="fas fa-rotate-left"></i>
+                                                Pulihkan
+                                            </button>
+                                        </form>
                                     </div>
                                 </td>
                             </tr>
@@ -527,7 +527,7 @@
             </div>
             @if ($inactiveEmployees->contains(fn ($employee) => !$employee->employment_end_snapshot))
                 <p class="border-t border-slate-100 px-5 py-3 text-xs text-amber-700 dark:border-slate-700 dark:text-amber-300">
-                    Arsip lama tanpa snapshot tidak dapat dipulihkan otomatis. Periksa dan atur kembali penempatan serta jadwalnya secara manual.
+                    Arsip lama dapat dipulihkan akunnya dan penempatan terakhir dicoba jika masih dikenali. Jadwal kerja, jadwal khusus, dan leader ruangan wajib diperiksa manual.
                 </p>
             @endif
         </section>
