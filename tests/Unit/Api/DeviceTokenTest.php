@@ -257,3 +257,79 @@ test('sender removes a token only when FCM reports it as unregistered', function
 
     $this->assertDatabaseMissing('user_device_tokens', ['id' => $deviceToken->id]);
 });
+
+test('firebase test command previews and sends only to the explicitly selected device', function () {
+    config([
+        'services.firebase.enabled' => false,
+        'services.firebase.project_id' => 'absensi-ansel',
+    ]);
+    Queue::fake();
+    Http::fake([
+        'https://fcm.googleapis.com/*' => Http::response([
+            'name' => 'projects/absensi-ansel/messages/test-message',
+        ]),
+    ]);
+
+    $user = deviceTokenTestUser(1);
+    $selectedToken = UserDeviceToken::create([
+        'user_id' => $user->id,
+        'token' => 'selected-device-token',
+        'token_hash' => hash('sha256', 'selected-device-token'),
+        'platform' => 'android',
+    ]);
+    UserDeviceToken::create([
+        'user_id' => $user->id,
+        'token' => 'other-device-token',
+        'token_hash' => hash('sha256', 'other-device-token'),
+        'platform' => 'android',
+    ]);
+
+    $accessTokenProvider = Mockery::mock(FirebaseAccessTokenProvider::class);
+    $accessTokenProvider->shouldReceive('getAccessToken')
+        ->once()
+        ->andReturn('test-access-token');
+    $this->app->instance(FirebaseAccessTokenProvider::class, $accessTokenProvider);
+
+    $this->artisan('firebase:send-test', ['device_token_id' => $selectedToken->id])
+        ->assertSuccessful();
+
+    expect(Notification::query()->count())->toBe(0);
+    Http::assertNothingSent();
+
+    $this->artisan('firebase:send-test', [
+        'device_token_id' => $selectedToken->id,
+        '--send' => true,
+    ])->assertSuccessful();
+
+    Http::assertSentCount(1);
+    Http::assertSent(function (ClientRequest $request) {
+        return data_get($request->data(), 'message.token') === 'selected-device-token'
+            && data_get($request->data(), 'message.notification.title') === 'Tes notifikasi Firebase';
+    });
+    $this->assertDatabaseHas('notifications', [
+        'user_id' => $user->id,
+        'type' => 'firebase_test',
+    ]);
+    Queue::assertNothingPushed();
+});
+
+test('firebase test command refuses to send while global notifications are enabled', function () {
+    config(['services.firebase.enabled' => true]);
+    Http::fake();
+
+    $user = deviceTokenTestUser(1);
+    $deviceToken = UserDeviceToken::create([
+        'user_id' => $user->id,
+        'token' => 'device-token-global-enabled',
+        'token_hash' => hash('sha256', 'device-token-global-enabled'),
+        'platform' => 'android',
+    ]);
+
+    $this->artisan('firebase:send-test', [
+        'device_token_id' => $deviceToken->id,
+        '--send' => true,
+    ])->assertFailed();
+
+    expect(Notification::query()->count())->toBe(0);
+    Http::assertNothingSent();
+});
