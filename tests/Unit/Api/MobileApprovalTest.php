@@ -15,6 +15,8 @@ use Tests\TestCase;
 uses(TestCase::class);
 
 beforeEach(function () {
+    config(['services.firebase.enabled' => false]);
+    Schema::dropIfExists('notifications');
     Schema::dropIfExists('izin_keluars');
     Schema::dropIfExists('scheduled_lemburs');
     Schema::dropIfExists('absensis');
@@ -33,6 +35,18 @@ beforeEach(function () {
         $table->string('work_location')->nullable();
         $table->string('id_karyawan')->nullable();
         $table->string('employment_type')->nullable();
+        $table->timestamps();
+    });
+
+    Schema::create('notifications', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('user_id');
+        $table->string('title');
+        $table->text('message');
+        $table->string('type')->nullable();
+        $table->string('target_page')->nullable();
+        $table->unsignedBigInteger('target_id')->nullable();
+        $table->boolean('is_read')->default(false);
         $table->timestamps();
     });
 
@@ -102,6 +116,7 @@ beforeEach(function () {
 });
 
 afterEach(function () {
+    Schema::dropIfExists('notifications');
     Schema::dropIfExists('izin_keluars');
     Schema::dropIfExists('scheduled_lemburs');
     Schema::dropIfExists('absensis');
@@ -179,6 +194,82 @@ test('mobile approval list is limited to the assigned stage and excludes own sub
         ->assertJsonFragment(['kind' => 'absensi', 'id' => $supervisorItem->id])
         ->assertJsonFragment(['kind' => 'scheduled-lembur'])
         ->assertJsonFragment(['kind' => 'izin-keluar']);
+});
+
+test('new attendance request notifies only the approver assigned to its current stage', function () {
+    $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
+    $manager = mobileApprovalUser(2, 'produksi', 'manager');
+    $employee = mobileApprovalUser(3, 'produksi');
+
+    $request = mobileApprovalAbsensi($employee->id, 1, 'sakit');
+
+    $this->assertDatabaseHas('notifications', [
+        'user_id' => $supervisor->id,
+        'type' => 'approval_request_received',
+        'target_page' => '/approvals',
+        'target_id' => $request->id,
+    ]);
+    $this->assertDatabaseMissing('notifications', [
+        'user_id' => $manager->id,
+        'target_id' => $request->id,
+    ]);
+    $this->assertDatabaseMissing('notifications', [
+        'user_id' => $employee->id,
+        'target_id' => $request->id,
+    ]);
+});
+
+test('approval progression notifies the next assigned approver', function () {
+    $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
+    $manager = mobileApprovalUser(2, 'produksi', 'manager');
+    $employee = mobileApprovalUser(3, 'produksi');
+    $request = mobileApprovalAbsensi($employee->id, 1, 'lembur');
+
+    $request->update(['current_approval_level' => 2]);
+
+    $this->assertDatabaseHas('notifications', [
+        'user_id' => $supervisor->id,
+        'target_id' => $request->id,
+    ]);
+    $this->assertDatabaseHas('notifications', [
+        'user_id' => $manager->id,
+        'target_id' => $request->id,
+    ]);
+    expect(DB::table('notifications')->where('target_id', $request->id)->count())->toBe(2);
+});
+
+test('scheduled overtime and completed exit-permit requests notify their current approver', function () {
+    $manager = mobileApprovalUser(1, 'office', 'manager');
+    $employee = mobileApprovalUser(2, 'office');
+
+    $scheduledOvertime = \App\Models\ScheduledLembur::query()->create([
+        'user_id' => $employee->id,
+        'tanggal_lembur' => today(),
+        'keterangan' => 'Pekerjaan mendesak',
+        'status' => 'pending',
+        'current_approval_level' => 1,
+    ]);
+    $exitPermit = \App\Models\IzinKeluar::query()->create([
+        'user_id' => $employee->id,
+        'status_izin' => 'berjalan',
+        'status_approval' => 'pending',
+        'current_approval_level' => 1,
+    ]);
+
+    $exitPermit->update(['status_izin' => 'selesai']);
+
+    $this->assertDatabaseHas('notifications', [
+        'user_id' => $manager->id,
+        'type' => 'approval_request_received',
+        'target_page' => '/approvals',
+        'target_id' => $scheduledOvertime->id,
+    ]);
+    $this->assertDatabaseHas('notifications', [
+        'user_id' => $manager->id,
+        'type' => 'approval_request_received',
+        'target_page' => '/approvals',
+        'target_id' => $exitPermit->id,
+    ]);
 });
 
 test('manager sees only production level two and office level one approvals', function () {

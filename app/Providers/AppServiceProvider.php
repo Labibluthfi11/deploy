@@ -3,7 +3,11 @@
 namespace App\Providers;
 
 use App\Contracts\FirebaseAccessTokenProvider;
+use App\Models\Absensi;
+use App\Models\IzinKeluar;
 use App\Models\Notification;
+use App\Models\ScheduledLembur;
+use App\Observers\ApprovalRequestObserver;
 use App\Observers\NotificationObserver;
 use App\Services\Firebase\GoogleServiceAccountAccessTokenProvider;
 use Illuminate\Support\ServiceProvider;
@@ -27,6 +31,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Notification::observe(NotificationObserver::class);
+        Absensi::observe(ApprovalRequestObserver::class);
+        ScheduledLembur::observe(ApprovalRequestObserver::class);
+        IzinKeluar::observe(ApprovalRequestObserver::class);
 
         if ($this->app->environment('production')) {
             \Illuminate\Support\Facades\URL::forceScheme('https');
