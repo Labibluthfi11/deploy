@@ -24,6 +24,7 @@ class User extends Authenticatable
         'employment_type',
         'work_location',
         'role',
+        'approval_role',
         'sisa_cuti',           
         'total_cuti_diambil',  
         'tahun_cuti',

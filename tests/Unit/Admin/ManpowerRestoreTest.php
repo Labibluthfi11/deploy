@@ -29,6 +29,7 @@ beforeEach(function () {
         $table->string('email')->unique();
         $table->string('password');
         $table->string('role')->default('user');
+        $table->string('approval_role')->nullable()->unique();
         $table->boolean('is_admin')->default(false);
         $table->boolean('is_active')->default(true);
         $table->date('employment_ended_at')->nullable();
@@ -84,16 +85,57 @@ beforeEach(function () {
         $table->string('ip_address')->nullable();
         $table->timestamps();
     });
+
+    Schema::create('personal_access_tokens', function (Blueprint $table) {
+        $table->id();
+        $table->morphs('tokenable');
+        $table->string('name');
+        $table->string('token', 64)->unique();
+        $table->text('abilities')->nullable();
+        $table->timestamp('last_used_at')->nullable();
+        $table->timestamp('expires_at')->nullable();
+        $table->timestamps();
+    });
 });
 
 afterEach(function () {
     Carbon::setTestNow();
     Schema::dropIfExists('activity_logs');
+    Schema::dropIfExists('personal_access_tokens');
     Schema::dropIfExists('employee_shift_overrides');
     Schema::dropIfExists('employee_work_assignments');
     Schema::dropIfExists('employee_room_assignments');
     Schema::dropIfExists('rooms');
     Schema::dropIfExists('users');
+});
+
+it('revokes an employee approval assignment when employment ends', function () {
+    $admin = User::create([
+        'name' => 'Approval End Admin',
+        'email' => 'approval-end-admin@example.com',
+        'password' => 'password',
+        'role' => 'super_admin',
+    ]);
+    $employee = User::create([
+        'name' => 'Approval End Employee',
+        'email' => 'approval-end-employee@example.com',
+        'password' => 'password',
+        'role' => 'user',
+        'approval_role' => 'supervisor',
+        'is_active' => true,
+    ]);
+
+    $this->actingAs($admin);
+    $request = Request::create('/admin/manpower/employees/' . $employee->id . '/end-employment', 'PUT', [
+        'employment_ended_at' => '2026-12-10',
+    ]);
+    $request->setUserResolver(fn () => $admin);
+
+    $response = app(ManpowerController::class)->endEmployment($request, $employee);
+
+    expect($response->getStatusCode())->toBe(302)
+        ->and($employee->fresh()->is_active)->toBeFalse()
+        ->and($employee->fresh()->approval_role)->toBeNull();
 });
 
 it('restores a mistakenly ended employee and the unchanged operational state', function () {

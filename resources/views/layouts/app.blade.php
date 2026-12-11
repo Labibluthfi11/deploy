@@ -145,7 +145,13 @@
                     <span>Manpower</span>
                 </a>
 
-                @if(Auth::user()->isSuperAdmin())
+                @if(Auth::user()->role === 'super_admin')
+                <a href="{{ route('admin.approval-assignments.index') }}"
+                   class="flex items-center gap-3 px-3 py-1.5 ml-3 text-sm font-medium rounded-md transition-all
+                   {{ request()->routeIs('admin.approval-assignments.*') ? 'bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-400 border-l-4 border-indigo-600' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700' }}">
+                    <i class="fas fa-user-check text-[10px] w-4"></i>
+                    <span>Penugasan Approver</span>
+                </a>
                 <a href="{{ route('admin.activity_logs.index') }}"
                    class="flex items-center gap-3 px-3 py-1.5 ml-3 text-sm font-medium rounded-md transition-all
                    {{ request()->routeIs('admin.activity_logs.*') ? 'bg-rose-50 dark:bg-rose-900/20 text-rose-700 dark:text-rose-400 border-l-4 border-rose-600' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700' }}">

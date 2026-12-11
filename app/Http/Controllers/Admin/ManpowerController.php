@@ -197,6 +197,7 @@ class ManpowerController extends Controller
 
             $employee->update([
                 'is_active' => false,
+                'approval_role' => null,
                 'employment_ended_at' => $endDate->toDateString(),
                 'employment_end_snapshot' => $snapshot,
             ]);

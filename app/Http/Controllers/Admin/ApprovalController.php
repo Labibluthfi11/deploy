@@ -218,13 +218,13 @@ class ApprovalController extends Controller
     public function handleAction(Request $request, Absensi $absensi, string $action)
     {
         if ($absensi->status_approval !== 'pending') {
-            return back()->with('error', 'Pengajuan sudah diproses sebelumnya.');
+            return $this->respond($request, 'error', 'Pengajuan sudah diproses sebelumnya.', 409);
         }
 
         $this->ensureWorkRuleSnapshot($absensi);
         $this->clearOrganicPayrollAmounts($absensi);
 
-        $userTipe = $absensi->user->work_location ?? 'office';
+        $userTipe = strtolower($absensi->user->work_location ?? 'office');
         $currentLevel = $absensi->current_approval_level ?? 1;
         $workflowMap = $this->workflowMap[$userTipe] ?? $this->workflowMap['office'];
         $currentApprover = $workflowMap[$currentLevel] ?? 'Unknown';
@@ -409,13 +409,15 @@ class ApprovalController extends Controller
         'target_id' => $absensi->id,
     ]);
 
-    return back()->with(
+    return $this->respond(
+        $request,
         'success',
         $isCheckoutCorrection
             ? 'Koreksi jam pulang ditolak. Gaji belum dihitung sampai pengajuan diperbaiki dan disetujui.'
             : ($isHalfDayRequest
                 ? 'Pengajuan setengah hari ditolak. Silakan ajukan ulang setelah memperbaiki datanya.'
-                : 'Pengajuan ditolak. Gaji pokok tetap dihitung.')
+                : 'Pengajuan ditolak. Gaji pokok tetap dihitung.'),
+        200
     );
 }
 
@@ -431,7 +433,7 @@ class ApprovalController extends Controller
 
                     if ($isCheckoutCorrection) {
                         if (!$absensi->jam_pulang_rencana) {
-                            return back()->with('error', 'Jam pulang yang diajukan tidak tersedia.');
+                            return $this->respond($request, 'error', 'Jam pulang yang diajukan tidak tersedia.', 422);
                         }
 
                         DB::transaction(function () use ($absensi, $workflowStatus, $currentApprover) {
@@ -480,7 +482,7 @@ class ApprovalController extends Controller
                             );
                         });
 
-                        return back()->with('success', 'Koreksi jam pulang berhasil disetujui.');
+                        return $this->respond($request, 'success', 'Koreksi jam pulang berhasil disetujui.');
                     }
 
                     // 🆕 INTEGRASI KOREKSI ABSENSI
@@ -542,7 +544,7 @@ class ApprovalController extends Controller
                             $message .= " Potongan cuti {$refundedDays} hari dikembalikan otomatis.";
                         }
 
-                        return back()->with('success', $message);
+                        return $this->respond($request, 'success', $message);
                     }
 
                     // 🔥 FIX: CEK APAKAH INI IZIN/SAKIT (BUKAN LEMBUR/HADIR)
@@ -818,10 +820,10 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                 \App\Models\ActivityLog::log('Approve Pengajuan (Bukan Final)', "Pengajuan ID: {$absensi->id} dari {$absensi->user->name}", "Naik level ke: " . ($currentLevel + 1));
             }
 
-            return back()->with('success', 'Berhasil disetujui.');
+            return $this->respond($request, 'success', 'Berhasil disetujui.');
         }
 
-        return back()->with('error', 'Aksi tidak valid.');
+        return $this->respond($request, 'error', 'Aksi tidak valid.', 422);
     }
 
     private function determineResubmitLevel($rejectedBy, $workflowStatus)
@@ -879,7 +881,7 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                 // Naik level
                 $record->increment('current_approval_level');
                 \App\Models\ActivityLog::log('Approve Jadwal Lembur (Bukan Final)', "Jadwal ID: {$record->id} dari {$record->user->name}", "Naik level");
-                return back()->with('success', 'Lembur terjadwal berhasil di-approve dan lanjut ke level berikutnya.');
+                return $this->respond($request, 'success', 'Lembur terjadwal berhasil di-approve dan lanjut ke level berikutnya.');
             } else {
                 // Final Approve
                 $record->update(['status' => 'approved']);
@@ -895,7 +897,7 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                 ]);
                 
                 \App\Models\ActivityLog::log('Approve Jadwal Lembur Final', "Jadwal ID: {$record->id} dari {$record->user->name}", "Persetujuan Final");
-                return back()->with('success', 'Lembur terjadwal berhasil disetujui sepenuhnya.');
+                return $this->respond($request, 'success', 'Lembur terjadwal berhasil disetujui sepenuhnya.');
             }
         }
 
@@ -913,10 +915,10 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
             ]);
             
             \App\Models\ActivityLog::log('Reject Jadwal Lembur', "Jadwal ID: {$record->id} dari {$record->user->name}", "Alasan: {$request->catatan_admin}");
-            return back()->with('success', 'Lembur terjadwal berhasil ditolak.');
+            return $this->respond($request, 'success', 'Lembur terjadwal berhasil ditolak.');
         }
 
-        return back()->with('error', 'Aksi tidak valid.');
+        return $this->respond($request, 'error', 'Aksi tidak valid.', 422);
     }
     public function handleIzinKeluarAction(Request $request, $id, $action)
     {
@@ -930,7 +932,7 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                 // Naik level, belum final
                 $record->increment('current_approval_level');
                 \App\Models\ActivityLog::log('Approve Izin Keluar (Bukan Final)', "Izin ID: {$record->id} dari {$record->user->name}", "Naik level");
-                return back()->with('success', 'Izin Keluar berhasil di-approve dan lanjut ke level berikutnya.');
+                return $this->respond($request, 'success', 'Izin Keluar berhasil di-approve dan lanjut ke level berikutnya.');
             } else {
                 // Final approve
                 $record->update([
@@ -949,7 +951,7 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                 ]);
 
                 \App\Models\ActivityLog::log('Approve Izin Keluar Final', "Izin ID: {$record->id} dari {$record->user->name}", "Persetujuan Final");
-                return back()->with('success', 'Izin Keluar berhasil disetujui sepenuhnya.');
+                return $this->respond($request, 'success', 'Izin Keluar berhasil disetujui sepenuhnya.');
             }
         }
 
@@ -985,10 +987,10 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
             ]);
 
             \App\Models\ActivityLog::log('Reject Izin Keluar', "Izin ID: {$record->id} dari {$record->user->name}", "Alasan: {$request->catatan_admin}, gaji hari itu dinolkan");
-            return back()->with('success', 'Izin Keluar berhasil ditolak, gaji hari itu tidak dibayar.');
+            return $this->respond($request, 'success', 'Izin Keluar berhasil ditolak, gaji hari itu tidak dibayar.');
         }
 
-        return back()->with('error', 'Aksi tidak valid.');
+        return $this->respond($request, 'error', 'Aksi tidak valid.', 422);
     }
 
     public function handleBulkAction(Request $request)
@@ -1026,7 +1028,7 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
         $this->ensureWorkRuleSnapshot($absensi);
         $this->clearOrganicPayrollAmounts($absensi);
 
-        $userTipe = $absensi->user->work_location ?? 'office';
+        $userTipe = strtolower($absensi->user->work_location ?? 'office');
         $currentLevel = $absensi->current_approval_level ?? 1;
         $workflowMap = $this->workflowMap[$userTipe] ?? $this->workflowMap['office'];
         $currentApprover = $workflowMap[$currentLevel] ?? 'Unknown';
@@ -1344,5 +1346,17 @@ if ($user && $absensi->parent_id === null && $absensi->hari_potong_cuti > 0) {
                 ->whereKey($absensi->parent_id)
                 ->update($amounts);
         }
+    }
+
+    private function respond(Request $request, string $key, string $message, int $status = 200)
+    {
+        if ($request->expectsJson() || $request->is('api/*')) {
+            return response()->json([
+                'message' => $message,
+                'status' => $key,
+            ], $status);
+        }
+
+        return back()->with($key, $message);
     }
 }

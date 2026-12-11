@@ -150,6 +150,7 @@ class AuthController extends Controller
         'id_karyawan' => $user->id_karyawan,
         'departemen' => $user->departemen,
         'role' => $user->role,
+        'approval_role' => $user->approval_role,
         'profile_photo_path' => $user->profile_photo_path,
         'profile_photo_url' => $user->profile_photo_url ?? null,
         'is_admin' => $user->is_admin,

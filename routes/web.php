@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\AbsensiAdminController;
 use App\Http\Controllers\Admin\ApprovalController;
+use App\Http\Controllers\Admin\ApprovalAssignmentController;
 use App\Http\Controllers\Admin\LeaveBalanceController;
 use App\Http\Controllers\Admin\ManpowerController;
 use App\Http\Controllers\Admin\SalarySlipAdminController;
@@ -123,6 +124,11 @@ Route::middleware(['auth', 'active.user', 'admin', \App\Http\Middleware\Activity
             ->name('admin.absensi.approval.izin-keluar.action')
             ->where('action', 'approve|reject');
     });
+
+    Route::get('/approval-assignments', [ApprovalAssignmentController::class, 'index'])
+        ->name('admin.approval-assignments.index');
+    Route::put('/approval-assignments', [ApprovalAssignmentController::class, 'update'])
+        ->name('admin.approval-assignments.update');
 
     // --- ABSENSI MANAGEMENT (Adjustment Gaji) ---
     Route::post('/absensi/{absensi}/adjustment', [AbsensiAdminController::class, 'updateAdjustment'])

@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\ScheduledLemburController;
 use App\Http\Controllers\Api\KpiIntegrationController;
 use App\Http\Controllers\Api\DepartmentController;
 use App\Http\Controllers\Api\DeviceTokenController;
+use App\Http\Controllers\Api\ApprovalController;
 
 /*
 |--------------------------------------------------------------------------
@@ -126,6 +127,13 @@ Route::middleware('throttle:api')->prefix('v1')->group(function () {
         Route::put('/device-tokens', [DeviceTokenController::class, 'store'])
             ->middleware('throttle:10,1');
         Route::delete('/device-tokens', [DeviceTokenController::class, 'destroy'])
+            ->middleware('throttle:10,1');
+
+        // ========== APPROVALS ==========
+        Route::get('/approvals', [ApprovalController::class, 'index']);
+        Route::post('/approvals/{type}/{id}/{action}', [ApprovalController::class, 'act'])
+            ->whereIn('type', ['absensi', 'scheduled-lembur', 'izin-keluar'])
+            ->whereIn('action', ['approve', 'reject'])
             ->middleware('throttle:10,1');
         
         // ✅ Notification store - KHUSUS ADMIN!
