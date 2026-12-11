@@ -259,8 +259,38 @@ test('super admin can assign one active employee to each distinct approval stage
         ->and($hrga->fresh()->approval_role)->toBe('hrga');
 });
 
+test('supervisor manager and hrga approvers can manage all approval-stage assignments', function () {
+    $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
+    $manager = mobileApprovalUser(2, 'office', 'manager');
+    $hrga = mobileApprovalUser(3, 'office', 'hrga');
+    $approvers = [
+        'supervisor' => $supervisor->id,
+        'manager' => $manager->id,
+        'hrga' => $hrga->id,
+    ];
+
+    foreach ([$supervisor, $manager, $hrga] as $approver) {
+        $getRequest = Request::create('/admin/approval-assignments', 'GET');
+        $getRequest->setUserResolver(fn () => $approver);
+
+        expect(app(ApprovalAssignmentController::class)->index($getRequest)->name())
+            ->toBe('admin.approval-assignments.index');
+
+        $request = Request::create('/admin/approval-assignments', 'PUT', [
+            'approvers' => $approvers,
+        ]);
+        $request->setUserResolver(fn () => $approver);
+
+        app(ApprovalAssignmentController::class)->update($request);
+    }
+
+    expect($supervisor->fresh()->approval_role)->toBe('supervisor')
+        ->and($manager->fresh()->approval_role)->toBe('manager')
+        ->and($hrga->fresh()->approval_role)->toBe('hrga');
+});
+
 test('approval assignment cannot be changed by a non-super-admin or reused across stages', function () {
-    $employee = mobileApprovalUser(1, 'office', null, 'manager');
+    $employee = mobileApprovalUser(1, 'office');
     $candidate = mobileApprovalUser(2, 'produksi');
 
     $request = Request::create('/admin/approval-assignments', 'PUT', [

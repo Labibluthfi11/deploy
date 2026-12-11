@@ -125,11 +125,6 @@ Route::middleware(['auth', 'active.user', 'admin', \App\Http\Middleware\Activity
             ->where('action', 'approve|reject');
     });
 
-    Route::get('/approval-assignments', [ApprovalAssignmentController::class, 'index'])
-        ->name('admin.approval-assignments.index');
-    Route::put('/approval-assignments', [ApprovalAssignmentController::class, 'update'])
-        ->name('admin.approval-assignments.update');
-
     // --- ABSENSI MANAGEMENT (Adjustment Gaji) ---
     Route::post('/absensi/{absensi}/adjustment', [AbsensiAdminController::class, 'updateAdjustment'])
         ->name('admin.absensi.update-adjustment');
@@ -137,5 +132,14 @@ Route::middleware(['auth', 'active.user', 'admin', \App\Http\Middleware\Activity
     Route::patch('/cuti/{user}', [LeaveBalanceController::class, 'update'])
         ->name('admin.cuti.update');
 });
+
+Route::middleware(['auth', 'active.user', \App\Http\Middleware\ActivityLogMiddleware::class])
+    ->prefix('admin')
+    ->group(function () {
+        Route::get('/approval-assignments', [ApprovalAssignmentController::class, 'index'])
+            ->name('admin.approval-assignments.index');
+        Route::put('/approval-assignments', [ApprovalAssignmentController::class, 'update'])
+            ->name('admin.approval-assignments.update');
+    });
 
 require __DIR__ . '/auth.php';

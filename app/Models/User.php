@@ -119,6 +119,13 @@ public static function cutiYangMemotong(): array
         return in_array($this->role, ['super_admin', 'admin', 'manager', 'supervisor', 'hrga']);
     }
 
+    public function canManageApprovalAssignments(): bool
+    {
+        return $this->role === 'super_admin'
+            || in_array($this->approval_role, ['supervisor', 'manager', 'hrga'], true)
+            || in_array($this->role, ['supervisor', 'manager', 'hrga'], true);
+    }
+
     /**
      * Get employee category for attendance logic.
      * Centralized logic to replace repetitive checks in Controllers.

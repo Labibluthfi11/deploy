@@ -18,7 +18,7 @@ class ApprovalAssignmentController extends Controller
 
     public function index(Request $request): View
     {
-        $this->ensureSuperAdmin($request);
+        $this->ensureCanManageAssignments($request);
 
         return view('admin.approval-assignments.index', [
             'employees' => $this->eligibleEmployees()->orderBy('name')->get(),
@@ -31,7 +31,7 @@ class ApprovalAssignmentController extends Controller
 
     public function update(Request $request): RedirectResponse
     {
-        $this->ensureSuperAdmin($request);
+        $this->ensureCanManageAssignments($request);
 
         $data = $request->validate([
             'approvers' => ['required', 'array:supervisor,manager,hrga'],
@@ -89,8 +89,8 @@ class ApprovalAssignmentController extends Controller
             ->whereNotIn('role', self::EXCLUDED_USER_ROLES);
     }
 
-    private function ensureSuperAdmin(Request $request): void
+    private function ensureCanManageAssignments(Request $request): void
     {
-        abort_unless($request->user()?->role === 'super_admin', 403);
+        abort_unless($request->user()?->canManageApprovalAssignments(), 403);
     }
 }
