@@ -11,19 +11,24 @@
     @forelse ($submissions as $submission)
         @php
             $user = $submission->user ?? null;
-            $isOvertime = ($submission->tipe === 'lembur');
-            $overtimeDayLabel = null;
-            if ($isOvertime) {
-                $overtimeDate = $submission->lembur_start ?: $submission->check_in_at;
-                if ($overtimeDate) {
-                    $dayOfWeek = \Carbon\Carbon::parse($overtimeDate)->dayOfWeek;
-                    if ($dayOfWeek === \Carbon\Carbon::SATURDAY) {
-                        $overtimeDayLabel = 'Sabtu';
-                    } elseif ($dayOfWeek === \Carbon\Carbon::SUNDAY) {
-                        $overtimeDayLabel = 'Minggu';
-                    }
+            $submissionType = trim((string) ($submission->submission_type ?: $submission->tipe));
+            $isOvertime = strtolower($submissionType) === 'lembur';
+            $weekendDayLabel = null;
+            $submissionDate = $isOvertime
+                ? ($submission->lembur_start ?: $submission->check_in_at)
+                : $submission->check_in_at;
+            if ($submissionDate) {
+                $dayOfWeek = \Carbon\Carbon::parse($submissionDate)->dayOfWeek;
+                if ($dayOfWeek === \Carbon\Carbon::SATURDAY) {
+                    $weekendDayLabel = 'Sabtu';
+                } elseif ($dayOfWeek === \Carbon\Carbon::SUNDAY) {
+                    $weekendDayLabel = 'Minggu';
                 }
             }
+            $isWeekendAttendance = !$isOvertime
+                && $weekendDayLabel
+                && strtolower(trim((string) $submission->status)) === 'hadir'
+                && $submissionType === '';
             $isForgottenEntry = ($submission->tipe === 'koreksi lupa absen');
             $isForgottenCheckout = ($submission->tipe === 'koreksi lupa pulang')
                 && in_array($submission->submission_type, ['koreksi_lupa_pulang', 'koreksi_pulang_cepat'], true);
@@ -70,18 +75,22 @@
                 'default' => 'border-l-gray-300 dark:border-l-gray-600',
             ];
             $borderClass = $typeBorder[$submission->tipe] ?? $typeBorder['default'];
-            $typeLabel = $isOvertime && $overtimeDayLabel
-                ? "Lembur Hari {$overtimeDayLabel}"
+            $typeLabel = $isOvertime && $weekendDayLabel
+                ? "Lembur Hari {$weekendDayLabel}"
+                : ($isWeekendAttendance
+                    ? "Absensi Masuk Hari {$weekendDayLabel}"
                 : ($isForgottenCheckout
                 ? ($submission->submission_type === 'koreksi_pulang_cepat' ? 'Koreksi Pulang Lebih Awal' : 'Koreksi Lupa Absen Pulang')
                 : ($isForgottenEntry
                     ? ($isForgottenBoth ? 'Koreksi Lupa Absen Masuk & Pulang' : 'Koreksi Lupa Absen Masuk')
-                    : $submission->tipe));
+                    : ($submission->tipe ?: $submission->submission_type ?: $submission->status ?: 'Pengajuan Absensi'))));
             $keterangan = trim((string) ($isOvertime
                 ? ($submission->lembur_keterangan ?? '')
                 : ($submission->keterangan_izin_sakit ?? '')));
-            if ($keterangan === '' && $isOvertime && $overtimeDayLabel) {
-                $keterangan = "Pengajuan lembur hari {$overtimeDayLabel}";
+            if ($keterangan === '' && $isOvertime && $weekendDayLabel) {
+                $keterangan = "Pengajuan lembur hari {$weekendDayLabel}";
+            } elseif ($keterangan === '' && $isWeekendAttendance) {
+                $keterangan = "Pengajuan absensi masuk hari {$weekendDayLabel}";
             } elseif ($keterangan === '') {
                 $keterangan = '-';
             }
