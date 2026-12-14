@@ -12,6 +12,18 @@
         @php
             $user = $submission->user ?? null;
             $isOvertime = ($submission->tipe === 'lembur');
+            $overtimeDayLabel = null;
+            if ($isOvertime) {
+                $overtimeDate = $submission->lembur_start ?: $submission->check_in_at;
+                if ($overtimeDate) {
+                    $dayOfWeek = \Carbon\Carbon::parse($overtimeDate)->dayOfWeek;
+                    if ($dayOfWeek === \Carbon\Carbon::SATURDAY) {
+                        $overtimeDayLabel = 'Sabtu';
+                    } elseif ($dayOfWeek === \Carbon\Carbon::SUNDAY) {
+                        $overtimeDayLabel = 'Minggu';
+                    }
+                }
+            }
             $isForgottenEntry = ($submission->tipe === 'koreksi lupa absen');
             $isForgottenCheckout = ($submission->tipe === 'koreksi lupa pulang')
                 && in_array($submission->submission_type, ['koreksi_lupa_pulang', 'koreksi_pulang_cepat'], true);
@@ -58,11 +70,21 @@
                 'default' => 'border-l-gray-300 dark:border-l-gray-600',
             ];
             $borderClass = $typeBorder[$submission->tipe] ?? $typeBorder['default'];
-            $typeLabel = $isForgottenCheckout
+            $typeLabel = $isOvertime && $overtimeDayLabel
+                ? "Lembur Hari {$overtimeDayLabel}"
+                : ($isForgottenCheckout
                 ? ($submission->submission_type === 'koreksi_pulang_cepat' ? 'Koreksi Pulang Lebih Awal' : 'Koreksi Lupa Absen Pulang')
                 : ($isForgottenEntry
                     ? ($isForgottenBoth ? 'Koreksi Lupa Absen Masuk & Pulang' : 'Koreksi Lupa Absen Masuk')
-                    : $submission->tipe);
+                    : $submission->tipe));
+            $keterangan = trim((string) ($isOvertime
+                ? ($submission->lembur_keterangan ?? '')
+                : ($submission->keterangan_izin_sakit ?? '')));
+            if ($keterangan === '' && $isOvertime && $overtimeDayLabel) {
+                $keterangan = "Pengajuan lembur hari {$overtimeDayLabel}";
+            } elseif ($keterangan === '') {
+                $keterangan = '-';
+            }
 
             $initial = $user->name ? strtoupper(substr($user->name, 0, 2)) : '??';
         @endphp
@@ -147,7 +169,7 @@
                 <div class="mb-4">
                     <p class="text-[11px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-1">Keterangan</p>
                     <p class="text-xs text-gray-600 dark:text-gray-300 leading-relaxed whitespace-pre-wrap break-words">
-                        {{ $isOvertime ? ($submission->lembur_keterangan ?? '-') : ($submission->keterangan_izin_sakit ?? '-') }}
+                        {{ $keterangan }}
                     </p>
                 </div>
 
