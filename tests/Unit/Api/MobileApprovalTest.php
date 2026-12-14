@@ -6,7 +6,9 @@ use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\Sanctum;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -63,6 +65,12 @@ beforeEach(function () {
         $table->text('lembur_keterangan')->nullable();
         $table->text('keterangan_goals')->nullable();
         $table->string('file_bukti')->nullable();
+        $table->string('foto_pulang')->nullable();
+        $table->string('foto_pulang_2')->nullable();
+        $table->string('foto_pulang_3')->nullable();
+        $table->string('foto_pulang_4')->nullable();
+        $table->string('foto_pulang_5')->nullable();
+        $table->string('foto_pulang_6')->nullable();
         $table->timestamp('check_in_at')->nullable();
         $table->timestamp('check_out_at')->nullable();
         $table->date('end_date')->nullable();
@@ -408,4 +416,94 @@ test('approval assignment cannot be changed by a non-super-admin or reused acros
 
     expect(fn () => app(ApprovalAssignmentController::class)->update($duplicateRequest))
         ->toThrow(ValidationException::class);
+});
+
+test('mobile overtime approval returns an empty proofs list when no photos are stored', function () {
+    Storage::fake('public');
+    $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
+    $employee = mobileApprovalUser(2, 'produksi');
+    mobileApprovalAbsensi($employee->id, 1, 'lembur');
+
+    Sanctum::actingAs($supervisor);
+
+    $this->getJson('/api/v1/approvals')
+        ->assertOk()
+        ->assertJsonPath('items.0.request_type', 'lembur')
+        ->assertJsonPath('items.0.proof', null)
+        ->assertJsonPath('items.0.proofs', []);
+});
+
+test('mobile overtime approval returns the public storage URL for one stored photo', function () {
+    Storage::fake('public');
+    $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
+    $employee = mobileApprovalUser(2, 'produksi');
+    $record = mobileApprovalAbsensi($employee->id, 1, 'lembur');
+    $path = 'absensi_foto/overtime-1.jpg';
+    Storage::disk('public')->put($path, 'photo');
+    Storage::disk('public')->assertExists($path);
+    $record->update(['foto_pulang' => $path]);
+    $url = Storage::disk('public')->url($path);
+
+    Sanctum::actingAs($supervisor);
+
+    $this->getJson('/api/v1/approvals')
+        ->assertOk()
+        ->assertJsonPath('items.0.proof', $url)
+        ->assertJsonPath('items.0.proofs', [$url]);
+});
+
+test('mobile overtime approval returns URLs for all five stored photos in upload order', function () {
+    Storage::fake('public');
+    $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
+    $employee = mobileApprovalUser(2, 'produksi');
+    $record = mobileApprovalAbsensi($employee->id, 1, 'lembur');
+    $photoFields = [
+        'foto_pulang',
+        'foto_pulang_2',
+        'foto_pulang_3',
+        'foto_pulang_4',
+        'foto_pulang_5',
+    ];
+    $paths = [];
+
+    foreach ($photoFields as $index => $field) {
+        $path = 'absensi_foto/overtime-' . ($index + 1) . '.jpg';
+        Storage::disk('public')->put($path, 'photo');
+        Storage::disk('public')->assertExists($path);
+        $paths[] = $path;
+        $record->setAttribute($field, $path);
+    }
+    $record->save();
+    $urls = array_map(fn (string $path) => Storage::disk('public')->url($path), $paths);
+
+    Sanctum::actingAs($supervisor);
+
+    $this->getJson('/api/v1/approvals')
+        ->assertOk()
+        ->assertJsonPath('items.0.proof', $urls[0])
+        ->assertJsonPath('items.0.proofs', $urls);
+});
+
+test('mobile overtime approval does not return a URL for a missing stored photo', function () {
+    Storage::fake('public');
+    Log::spy();
+    $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
+    $employee = mobileApprovalUser(2, 'produksi');
+    $record = mobileApprovalAbsensi($employee->id, 1, 'lembur');
+    $record->update(['foto_pulang' => 'absensi_foto/missing.jpg']);
+
+    Sanctum::actingAs($supervisor);
+
+    $this->getJson('/api/v1/approvals')
+        ->assertOk()
+        ->assertJsonPath('items.0.proof', null)
+        ->assertJsonPath('items.0.proofs', []);
+
+    Log::shouldHaveReceived('warning')
+        ->once()
+        ->with('Approval overtime proof file is missing from public storage.', [
+            'absensi_id' => $record->id,
+            'field' => 'foto_pulang',
+            'stored_path' => 'absensi_foto/missing.jpg',
+        ]);
 });

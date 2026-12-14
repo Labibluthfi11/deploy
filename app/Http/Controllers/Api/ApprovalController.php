@@ -12,6 +12,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 
 class ApprovalController extends Controller
 {
@@ -179,16 +181,20 @@ class ApprovalController extends Controller
 
     private function formatAbsensi(Absensi $record): array
     {
-        return [
+        $requestType = $record->submission_type ?: ($record->tipe ?: $record->status);
+        $isOvertimeRequest = strtolower(trim((string) $requestType)) === 'lembur';
+        $proofs = $isOvertimeRequest ? $this->storedOvertimeProofs($record) : [];
+
+        $formatted = [
             'kind' => 'absensi',
             'id' => $record->id,
             'employee' => $record->user->name,
             'employee_id' => $record->user->id_karyawan,
             'work_location' => $record->user->work_location,
-            'request_type' => $record->submission_type ?: ($record->tipe ?: $record->status),
+            'request_type' => $requestType,
             'status' => $record->status,
             'reason' => $record->keterangan_izin_sakit ?: $record->lembur_keterangan ?: $record->keterangan_goals,
-            'proof' => $record->file_bukti,
+            'proof' => $isOvertimeRequest ? ($proofs[0] ?? $record->file_bukti) : $record->file_bukti,
             'check_in_at' => $record->check_in_at?->toIso8601String(),
             'check_out_at' => $record->check_out_at?->toIso8601String(),
             'end_date' => $record->end_date?->toDateString(),
@@ -199,6 +205,45 @@ class ApprovalController extends Controller
             'created_at' => $record->created_at?->toIso8601String(),
             'current_approval_level' => $record->current_approval_level,
         ];
+
+        if ($isOvertimeRequest) {
+            $formatted['proofs'] = $proofs;
+        }
+
+        return $formatted;
+    }
+
+    private function storedOvertimeProofs(Absensi $record): array
+    {
+        $disk = Storage::disk('public');
+        $proofs = [];
+
+        foreach ([
+            'foto_pulang',
+            'foto_pulang_2',
+            'foto_pulang_3',
+            'foto_pulang_4',
+            'foto_pulang_5',
+            'foto_pulang_6',
+        ] as $field) {
+            $path = trim((string) $record->getAttribute($field));
+            if ($path === '') {
+                continue;
+            }
+
+            if (! $disk->exists($path)) {
+                Log::warning('Approval overtime proof file is missing from public storage.', [
+                    'absensi_id' => $record->id,
+                    'field' => $field,
+                    'stored_path' => $path,
+                ]);
+                continue;
+            }
+
+            $proofs[] = $disk->url($path);
+        }
+
+        return $proofs;
     }
 
     private function formatScheduledLembur(ScheduledLembur $record): array
