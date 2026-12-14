@@ -8,6 +8,7 @@ use App\Models\Absensi;
 use App\Models\IzinKeluar;
 use App\Models\ScheduledLembur;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,7 +41,8 @@ class ApprovalController extends Controller
                 ->where('user_id', '!=', $approver->id),
             $approver
         )->get()
-            ->filter(fn (Absensi $record) => $record->isApprovalRequest())
+            ->filter(fn (Absensi $record) => $record->isApprovalRequest()
+                || $this->pendingWeekendAttendanceDay($record) !== null)
             ->map(fn (Absensi $record) => $this->formatAbsensi($record))
             ->values();
 
@@ -140,7 +142,12 @@ class ApprovalController extends Controller
         abort_unless($currentLevel === $expectedLevel, 403, 'Pengajuan ini sedang berada di tahap approval lain.');
 
         if ($type === 'absensi') {
-            abort_unless($record->status_approval === 'pending' && $record->isApprovalRequest(), 409, 'Pengajuan sudah diproses.');
+            abort_unless(
+                $record->status_approval === 'pending'
+                    && ($record->isApprovalRequest() || $this->pendingWeekendAttendanceDay($record) !== null),
+                409,
+                'Pengajuan sudah diproses.'
+            );
         } elseif ($type === 'scheduled-lembur') {
             abort_unless($record->status === 'pending', 409, 'Pengajuan sudah diproses.');
         } else {
@@ -181,7 +188,10 @@ class ApprovalController extends Controller
 
     private function formatAbsensi(Absensi $record): array
     {
-        $requestType = $record->submission_type ?: ($record->tipe ?: $record->status);
+        $weekendAttendanceDay = $this->pendingWeekendAttendanceDay($record);
+        $requestType = $weekendAttendanceDay
+            ? "Absensi Masuk Hari {$weekendAttendanceDay}"
+            : ($record->submission_type ?: ($record->tipe ?: $record->status));
         $isOvertimeRequest = strtolower(trim((string) $requestType)) === 'lembur';
         $proofs = $isOvertimeRequest ? $this->storedOvertimeProofs($record) : [];
 
@@ -193,7 +203,9 @@ class ApprovalController extends Controller
             'work_location' => $record->user->work_location,
             'request_type' => $requestType,
             'status' => $record->status,
-            'reason' => $record->keterangan_izin_sakit ?: $record->lembur_keterangan ?: $record->keterangan_goals,
+            'reason' => $weekendAttendanceDay
+                ? "Absensi masuk hari {$weekendAttendanceDay}"
+                : ($record->keterangan_izin_sakit ?: $record->lembur_keterangan ?: $record->keterangan_goals),
             'proof' => $isOvertimeRequest ? ($proofs[0] ?? $record->file_bukti) : $record->file_bukti,
             'check_in_at' => $record->check_in_at?->toIso8601String(),
             'check_out_at' => $record->check_out_at?->toIso8601String(),
@@ -211,6 +223,30 @@ class ApprovalController extends Controller
         }
 
         return $formatted;
+    }
+
+    private function pendingWeekendAttendanceDay(Absensi $record): ?string
+    {
+        if (
+            $record->status_approval !== 'pending'
+            || strtolower(trim((string) $record->status)) !== 'hadir'
+            || trim((string) $record->tipe) !== ''
+            || trim((string) $record->submission_type) !== ''
+            || $record->parent_id !== null
+            || ! $record->check_in_at
+        ) {
+            return null;
+        }
+
+        if ($record->check_in_at->dayOfWeek === Carbon::SATURDAY) {
+            return 'Sabtu';
+        }
+
+        if ($record->check_in_at->dayOfWeek === Carbon::SUNDAY) {
+            return 'Minggu';
+        }
+
+        return null;
     }
 
     private function storedOvertimeProofs(Absensi $record): array

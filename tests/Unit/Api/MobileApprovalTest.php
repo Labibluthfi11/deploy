@@ -167,6 +167,20 @@ function mobileApprovalAbsensi(int $userId, int $level, string $type = 'izin'): 
     ]);
 }
 
+function mobileWeekendAttendance(int $userId, string $checkInAt, string $approvalStatus = 'pending'): Absensi
+{
+    return Absensi::query()->create([
+        'user_id' => $userId,
+        'status' => 'hadir',
+        'tipe' => null,
+        'submission_type' => null,
+        'status_approval' => $approvalStatus,
+        'current_approval_level' => 1,
+        'check_in_at' => $checkInAt,
+        'payroll_snapshot' => ['payroll_enabled' => false],
+    ]);
+}
+
 test('mobile approval list is limited to the assigned stage and excludes own submissions', function () {
     $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
     $productionEmployee = mobileApprovalUser(2, 'produksi');
@@ -506,4 +520,45 @@ test('mobile overtime approval does not return a URL for a missing stored photo'
             'field' => 'foto_pulang',
             'stored_path' => 'absensi_foto/missing.jpg',
         ]);
+});
+
+test('mobile approval list includes only pending Saturday and Sunday check-ins without a request type', function () {
+    Storage::fake('public');
+    $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
+    $employee = mobileApprovalUser(2, 'produksi');
+    $saturday = mobileWeekendAttendance($employee->id, '2026-12-12 09:00:00');
+    $sunday = mobileWeekendAttendance($employee->id, '2026-12-13 09:00:00');
+    mobileWeekendAttendance($employee->id, '2026-12-14 09:00:00');
+    mobileWeekendAttendance($employee->id, '2026-12-13 10:00:00', 'approved');
+
+    Sanctum::actingAs($supervisor);
+
+    $this->getJson('/api/v1/approvals')
+        ->assertOk()
+        ->assertJsonCount(2, 'items')
+        ->assertJsonFragment([
+            'id' => $saturday->id,
+            'request_type' => 'Absensi Masuk Hari Sabtu',
+            'reason' => 'Absensi masuk hari Sabtu',
+        ])
+        ->assertJsonFragment([
+            'id' => $sunday->id,
+            'request_type' => 'Absensi Masuk Hari Minggu',
+            'reason' => 'Absensi masuk hari Minggu',
+        ]);
+});
+
+test('mobile approver can advance a pending weekend check-in through the existing approval workflow', function () {
+    $supervisor = mobileApprovalUser(1, 'produksi', 'supervisor');
+    $employee = mobileApprovalUser(2, 'produksi');
+    $record = mobileWeekendAttendance($employee->id, '2026-12-13 09:00:00');
+
+    Sanctum::actingAs($supervisor);
+
+    $this->postJson("/api/v1/approvals/absensi/{$record->id}/approve")
+        ->assertOk()
+        ->assertJsonPath('status', 'success');
+
+    expect($record->fresh()->current_approval_level)->toBe(2)
+        ->and($record->fresh()->status_approval)->toBe('pending');
 });
