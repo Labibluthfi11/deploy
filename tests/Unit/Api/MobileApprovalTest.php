@@ -61,6 +61,10 @@ beforeEach(function () {
         $table->string('submission_type')->nullable();
         $table->string('status_approval')->nullable();
         $table->unsignedTinyInteger('current_approval_level')->default(1);
+        $table->string('rejected_by')->nullable();
+        $table->timestamp('rejected_at')->nullable();
+        $table->timestamp('approved_at')->nullable();
+        $table->text('catatan_admin')->nullable();
         $table->text('keterangan_izin_sakit')->nullable();
         $table->text('lembur_keterangan')->nullable();
         $table->text('keterangan_goals')->nullable();
@@ -83,6 +87,7 @@ beforeEach(function () {
         $table->decimal('base_salary', 12, 2)->nullable();
         $table->decimal('late_penalty', 12, 2)->nullable();
         $table->decimal('final_salary', 12, 2)->nullable();
+        $table->integer('overtime_minutes')->nullable();
         $table->decimal('overtime_pay', 12, 2)->nullable();
         $table->timestamps();
     });
@@ -348,6 +353,67 @@ test('mobile approval action advances the same workflow used by the web approval
     expect($record->fresh()->current_approval_level)->toBe(2)
         ->and($record->fresh()->status_approval)->toBe('pending')
         ->and($record->fresh()->workflow_status['supervisor'])->toBe('approved');
+});
+
+test('rejecting an overtime attendance request includes its Indonesian overtime date and reason', function () {
+    $manager = mobileApprovalUser(1, 'office', 'manager');
+    $employee = mobileApprovalUser(2, 'office');
+    $record = mobileApprovalAbsensi($employee->id, 1, 'lembur');
+    $record->forceFill([
+        'lembur_start' => '2026-12-15 18:00:00',
+        'base_salary' => 0,
+        'late_penalty' => 0,
+    ])->save();
+
+    Sanctum::actingAs($manager);
+
+    $this->postJson("/api/v1/approvals/absensi/{$record->id}/reject", [
+        'catatan_admin' => 'jam lembur perbaiki',
+    ])->assertOk();
+
+    expect(DB::table('notifications')
+        ->where('user_id', $employee->id)
+        ->where('target_id', $record->id)
+        ->value('message'))
+        ->toBe('Pengajuan lembur tanggal 15 Desember 2026 ditolak oleh Manager. Alasan: jam lembur perbaiki');
+});
+
+test('rejecting a non-overtime attendance request keeps its existing notification message', function () {
+    $manager = mobileApprovalUser(1, 'office', 'manager');
+    $employee = mobileApprovalUser(2, 'office');
+    $record = mobileApprovalAbsensi($employee->id, 1, 'sakit');
+    $record->forceFill(['base_salary' => 0, 'late_penalty' => 0])->save();
+
+    Sanctum::actingAs($manager);
+
+    $this->postJson("/api/v1/approvals/absensi/{$record->id}/reject", [
+        'catatan_admin' => 'Mohon lengkapi bukti.',
+    ])->assertOk();
+
+    expect(DB::table('notifications')
+        ->where('user_id', $employee->id)
+        ->where('target_id', $record->id)
+        ->value('message'))
+        ->toBe('Pengajuan kamu ditolak oleh Manager. Alasan: Mohon lengkapi bukti.');
+});
+
+test('rejecting an overtime attendance request without a start time keeps the existing notification message', function () {
+    $manager = mobileApprovalUser(1, 'office', 'manager');
+    $employee = mobileApprovalUser(2, 'office');
+    $record = mobileApprovalAbsensi($employee->id, 1, 'lembur');
+    $record->forceFill(['base_salary' => 0, 'late_penalty' => 0])->save();
+
+    Sanctum::actingAs($manager);
+
+    $this->postJson("/api/v1/approvals/absensi/{$record->id}/reject", [
+        'catatan_admin' => 'jam lembur perbaiki',
+    ])->assertOk();
+
+    expect(DB::table('notifications')
+        ->where('user_id', $employee->id)
+        ->where('target_id', $record->id)
+        ->value('message'))
+        ->toBe('Pengajuan kamu ditolak oleh Manager. Alasan: jam lembur perbaiki');
 });
 
 test('super admin can assign one active employee to each distinct approval stage', function () {

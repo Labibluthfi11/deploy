@@ -396,14 +396,24 @@ class ApprovalController extends Controller
     $forgottenTitle = $absensi->submission_type === 'koreksi_lupa_keduanya'
         ? 'Pengajuan Lupa Absen Masuk dan Pulang'
         : 'Pengajuan Lupa Absen Masuk';
+    $notificationMessage = $isForgottenAttendanceCorrection
+        ? "Pengajuan koreksi absen kamu ditolak oleh $currentApprover. Alasan: " . $request->catatan_admin
+        : "Pengajuan kamu ditolak oleh $currentApprover. Alasan: " . $request->catatan_admin;
+
+    if (strtolower((string) $submissionType) === 'lembur' && $absensi->lembur_start) {
+        $tanggalLembur = app()->getLocale() === 'id'
+            ? $absensi->lembur_start->locale('id')->translatedFormat('d F Y')
+            : $absensi->lembur_start->format('d/m/Y');
+        $notificationMessage = "Pengajuan lembur tanggal {$tanggalLembur} ditolak oleh $currentApprover. Alasan: "
+            . $request->catatan_admin;
+    }
+
     Notification::create([
         'user_id' => $absensi->user_id,
         'title' => $isForgottenAttendanceCorrection
             ? $forgottenTitle . ' Ditolak'
             : "Pengajuan " . ucfirst($submissionType) . " Ditolak ❌",
-        'message' => $isForgottenAttendanceCorrection
-            ? "Pengajuan koreksi absen kamu ditolak oleh $currentApprover. Alasan: " . $request->catatan_admin
-            : "Pengajuan kamu ditolak oleh $currentApprover. Alasan: " . $request->catatan_admin,
+        'message' => $notificationMessage,
         'type' => $isForgottenAttendanceCorrection ? 'koreksi_lupa_absen_rejected' : "{$submissionType}_rejected",
         'target_page' => $isForgottenAttendanceCorrection ? '/absensi_detail' : $targetPage,
         'target_id' => $absensi->id,
