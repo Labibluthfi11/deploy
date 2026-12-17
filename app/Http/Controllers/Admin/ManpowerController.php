@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Exports\ManpowerSheetExport;
+use App\Exports\ManpowerWorkbookExport;
 use App\Models\Absensi;
 use App\Models\ActivityLog;
 use App\Models\Department;
@@ -12,12 +14,17 @@ use App\Models\EmployeeWorkAssignment;
 use App\Models\Room;
 use App\Models\User;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Maatwebsite\Excel\Facades\Excel;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ManpowerController extends Controller
 {
@@ -27,41 +34,17 @@ class ManpowerController extends Controller
     {
         $this->ensureAdmin($request);
 
-        $employees = User::query()
-            ->where('is_active', true)
-            ->where(function ($query) {
-                $query->whereNull('is_admin')->orWhere('is_admin', false);
-            })
-            ->whereNotIn('role', self::EXCLUDED_ROLES)
+        $employees = $this->activeManpowerEmployeesQuery()
             ->with(['currentPlacement.department', 'currentPlacement.room.department'])
             ->orderBy('name')
             ->get();
 
-        $presentUserIds = Absensi::query()
-            ->whereIn('user_id', $employees->pluck('id'))
-            ->whereDate('check_in_at', now('Asia/Jakarta')->toDateString())
-            ->where('status', 'hadir')
-            ->where('status_approval', 'approved')
-            ->whereNull('parent_id')
-            ->distinct()
-            ->pluck('user_id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-
-        $leaveStatusByUserId = Absensi::query()
-            ->whereIn('user_id', $employees->pluck('id'))
-            ->whereDate('check_in_at', now('Asia/Jakarta')->toDateString())
-            ->whereIn('status', ['izin', 'sakit'])
-            ->whereIn('status_approval', ['pending', 'approved', 'rejected'])
-            ->orderByDesc('id')
-            ->get(['user_id', 'status', 'status_approval'])
-            ->unique('user_id')
-            ->mapWithKeys(fn (Absensi $absence) => [
-                (int) $absence->user_id => ucfirst($absence->status)
-                    . ($absence->status_approval === 'pending' ? ' · Pending' : '')
-                    . ($absence->status_approval === 'rejected' ? ' · Ditolak' : ''),
-            ])
-            ->all();
+        $attendanceStatusByUserId = $this->attendanceStatusByUserId($employees->pluck('id'));
+        $presentUserIds = array_keys(array_filter(
+            $attendanceStatusByUserId,
+            fn (string $status) => $status === 'Hadir'
+        ));
+        $leaveStatusByUserId = $attendanceStatusByUserId;
 
         $presentLookup = array_fill_keys($presentUserIds, true);
         $departments = Department::query()
@@ -127,6 +110,108 @@ class ManpowerController extends Controller
                 ->orderBy('name')
                 ->get(['id', 'name', 'id_karyawan', 'departemen', 'employment_ended_at', 'employment_end_snapshot']),
         ]);
+    }
+
+    public function exportRoom(Request $request, Room $room): BinaryFileResponse
+    {
+        $this->ensureAdmin($request);
+        abort_unless(
+            $room->is_active && $room->department()->where('is_active', true)->exists(),
+            404
+        );
+
+        $room->load(['department', 'leader']);
+        $employees = $this->roomEmployees($room->id);
+        $attendanceStatuses = $this->attendanceStatusByUserId($employees->pluck('id'));
+        $employeeRows = $this->employeeExportRows($employees, $room, $attendanceStatuses);
+        $reportDate = Carbon::now('Asia/Jakarta');
+        $presentCount = count(array_filter(
+            $attendanceStatuses,
+            fn (string $status) => $status === 'Hadir'
+        ));
+
+        return Excel::download(
+            new ManpowerSheetExport(
+                rows: $employeeRows,
+                columnHeadings: ['No', 'ID Karyawan', 'Nama Karyawan', 'Tipe Karyawan', 'Departemen', 'Ruangan', 'Leader Ruangan', 'Status Kehadiran'],
+                widths: ['A' => 7, 'B' => 18, 'C' => 28, 'D' => 18, 'E' => 24, 'F' => 24, 'G' => 28, 'H' => 24],
+                reportTitle: 'DATA MANPOWER - ' . mb_strtoupper($room->name),
+                reportSubtitle: sprintf(
+                    'Departemen: %s · Leader: %s · Karyawan: %d · Hadir: %d · %s',
+                    $room->department->name,
+                    $room->leader?->name ?? 'Belum ditentukan',
+                    $employees->count(),
+                    $presentCount,
+                    $reportDate->format('d M Y')
+                ),
+                sheetTitle: 'Data Ruangan',
+                statusColumn: 'H',
+            ),
+            sprintf(
+                'manpower-ruangan-%s-%s.xlsx',
+                Str::slug($room->name) ?: "room-{$room->id}",
+                $reportDate->format('Ymd')
+            )
+        );
+    }
+
+    public function exportAllRooms(Request $request): BinaryFileResponse
+    {
+        $this->ensureAdmin($request);
+
+        $rooms = Room::query()
+            ->where('is_active', true)
+            ->whereHas('department', fn ($query) => $query->where('is_active', true))
+            ->with(['department', 'leader'])
+            ->orderBy('department_id')
+            ->orderBy('name')
+            ->get();
+
+        $employees = $this->activeManpowerEmployeesQuery()
+            ->whereHas('currentPlacement', function ($query) {
+                $query->whereNotNull('room_id')
+                    ->whereHas('room', fn ($roomQuery) => $roomQuery
+                        ->where('is_active', true)
+                        ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_active', true)));
+            })
+            ->with(['currentPlacement.department', 'currentPlacement.room.department'])
+            ->orderBy('name')
+            ->get();
+
+        $attendanceStatuses = $this->attendanceStatusByUserId($employees->pluck('id'));
+        $employeesByRoom = $employees->groupBy(
+            fn (User $employee) => $employee->currentPlacement->room_id
+        );
+        $summaryRows = [];
+        $employeeRows = [];
+        $presentTotal = 0;
+
+        foreach ($rooms as $room) {
+            $roomEmployees = $employeesByRoom->get($room->id, collect());
+            $roomPresentCount = $roomEmployees->filter(
+                fn (User $employee) => ($attendanceStatuses[$employee->id] ?? null) === 'Hadir'
+            )->count();
+            $presentTotal += $roomPresentCount;
+            $summaryRows[] = [
+                $room->department->name,
+                $room->name,
+                $room->leader?->name ?? 'Belum ditentukan',
+                $roomEmployees->count(),
+                $roomPresentCount,
+            ];
+            $employeeRows = array_merge(
+                $employeeRows,
+                $this->employeeExportRows($roomEmployees, $room, $attendanceStatuses, count($employeeRows) + 1)
+            );
+        }
+
+        $summaryRows[] = ['', 'TOTAL', '', count($employeeRows), $presentTotal];
+        $reportDate = Carbon::now('Asia/Jakarta');
+
+        return Excel::download(
+            new ManpowerWorkbookExport($summaryRows, $employeeRows, $reportDate->format('d M Y')),
+            'manpower-semua-ruangan-' . $reportDate->format('Ymd') . '.xlsx'
+        );
     }
 
     public function endEmployment(Request $request, User $user): RedirectResponse
@@ -696,6 +781,88 @@ class ManpowerController extends Controller
                 ? 'Penempatan karyawan berhasil diperbarui.'
                 : 'Karyawan dipindahkan ke Pool Uji Coba.'
         );
+    }
+
+    private function activeManpowerEmployeesQuery(): Builder
+    {
+        return User::query()
+            ->where('is_active', true)
+            ->where(function ($query) {
+                $query->whereNull('is_admin')->orWhere('is_admin', false);
+            })
+            ->whereNotIn('role', self::EXCLUDED_ROLES);
+    }
+
+    private function roomEmployees(int $roomId): Collection
+    {
+        return $this->activeManpowerEmployeesQuery()
+            ->whereHas('currentPlacement', function ($query) use ($roomId) {
+                $query->where('room_id', $roomId)
+                    ->whereHas('room', fn ($roomQuery) => $roomQuery
+                        ->where('is_active', true)
+                        ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_active', true)));
+            })
+            ->with(['currentPlacement.department', 'currentPlacement.room.department'])
+            ->orderBy('name')
+            ->get();
+    }
+
+    private function attendanceStatusByUserId(iterable $userIds): array
+    {
+        $userIds = collect($userIds)->map(fn ($id) => (int) $id)->all();
+        if ($userIds === []) {
+            return [];
+        }
+
+        $presentUserIds = Absensi::query()
+            ->whereIn('user_id', $userIds)
+            ->whereDate('check_in_at', now('Asia/Jakarta')->toDateString())
+            ->where('status', 'hadir')
+            ->where('status_approval', 'approved')
+            ->whereNull('parent_id')
+            ->distinct()
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $leaveStatusByUserId = Absensi::query()
+            ->whereIn('user_id', $userIds)
+            ->whereDate('check_in_at', now('Asia/Jakarta')->toDateString())
+            ->whereIn('status', ['izin', 'sakit'])
+            ->whereIn('status_approval', ['pending', 'approved', 'rejected'])
+            ->orderByDesc('id')
+            ->get(['user_id', 'status', 'status_approval'])
+            ->unique('user_id')
+            ->mapWithKeys(fn (Absensi $absence) => [
+                (int) $absence->user_id => ucfirst($absence->status)
+                    . ($absence->status_approval === 'pending' ? ' · Pending' : '')
+                    . ($absence->status_approval === 'rejected' ? ' · Ditolak' : ''),
+            ])
+            ->all();
+
+        return array_replace($leaveStatusByUserId, array_fill_keys($presentUserIds, 'Hadir'));
+    }
+
+    private function employeeExportRows(
+        Collection $employees,
+        Room $room,
+        array $attendanceStatuses,
+        int $startNumber = 1,
+    ): array {
+        return $employees
+            ->sortBy('name')
+            ->values()
+            ->map(fn (User $employee, int $index) => [
+                $startNumber + $index,
+                $employee->id_karyawan ?: '-',
+                $employee->name,
+                ucfirst($employee->employment_type ?: '-'),
+                $room->department->name,
+                $room->name,
+                $room->leader?->name ?? 'Belum ditentukan',
+                $attendanceStatuses[$employee->id] ?? 'Belum terverifikasi',
+            ])
+            ->all();
     }
 
     private function ensureAdmin(Request $request): void

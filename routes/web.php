@@ -28,6 +28,8 @@ Route::middleware(['auth', 'active.user'])->group(function () {
 Route::middleware(['auth', 'active.user', 'admin', \App\Http\Middleware\ActivityLogMiddleware::class])->prefix('admin')->group(function () {
 
     Route::get('/manpower', [ManpowerController::class, 'index'])->name('admin.manpower.index');
+    Route::get('/manpower/export', [ManpowerController::class, 'exportAllRooms'])->name('admin.manpower.export.all');
+    Route::get('/manpower/rooms/{room}/export', [ManpowerController::class, 'exportRoom'])->name('admin.manpower.export.room');
     Route::post('/manpower/departments', [ManpowerController::class, 'storeDepartment'])->name('admin.manpower.departments.store');
     Route::put('/manpower/departments/{department}', [ManpowerController::class, 'updateDepartment'])->name('admin.manpower.departments.update');
     Route::delete('/manpower/departments/{department}', [ManpowerController::class, 'destroyDepartment'])->name('admin.manpower.departments.destroy');

@@ -9,6 +9,9 @@ use App\Models\PayScheme;
 use App\Models\Room;
 use App\Models\User;
 use App\Models\WorkShift;
+use App\Exports\ManpowerSheetExport;
+use App\Exports\ManpowerWorkbookExport;
+use Maatwebsite\Excel\Facades\Excel;
 
 function manpowerUser(array $attributes = []): User
 {
@@ -67,6 +70,92 @@ test('manpower only counts approved attendance for currently assigned employees'
         ->assertSee('1 hadir')
         ->assertSee('Karyawan ditempatkan')
         ->assertSee('Belum tercatat hadir');
+});
+
+test('manpower exports a room and all active rooms with current placement and attendance', function () {
+    Excel::fake();
+
+    $production = Department::create(['name' => 'Produksi']);
+    $office = Department::create(['name' => 'HRGA']);
+    $roomA = Room::create(['department_id' => $production->id, 'name' => 'Ruang A']);
+    $roomB = Room::create(['department_id' => $office->id, 'name' => 'Ruang B']);
+    $admin = manpowerUser(['role' => 'super_admin']);
+    $employeeA = manpowerUser(['name' => 'Employee A']);
+    $employeeB = manpowerUser(['name' => 'Employee B']);
+    $departmentEmployee = manpowerUser(['name' => 'Department Employee']);
+    $poolEmployee = manpowerUser(['name' => 'Pool Employee']);
+
+    foreach ([[$employeeA, $roomA], [$employeeB, $roomB]] as [$employee, $room]) {
+        EmployeePlacement::create([
+            'user_id' => $employee->id,
+            'department_id' => $room->department_id,
+            'room_id' => $room->id,
+            'assigned_by' => $admin->id,
+            'started_at' => now()->subDay(),
+        ]);
+    }
+
+    EmployeePlacement::create([
+        'user_id' => $departmentEmployee->id,
+        'department_id' => $production->id,
+        'room_id' => null,
+        'assigned_by' => $admin->id,
+        'started_at' => now()->subDay(),
+    ]);
+
+    Absensi::create([
+        'user_id' => $employeeA->id,
+        'status' => 'hadir',
+        'status_approval' => 'approved',
+        'check_in_at' => now('Asia/Jakarta'),
+    ]);
+
+    $dateSuffix = now('Asia/Jakarta')->format('Ymd');
+    $this->actingAs($admin)
+        ->get(route('admin.manpower.export.room', $roomA))
+        ->assertOk();
+
+    Excel::assertDownloaded(
+        "manpower-ruangan-ruang-a-{$dateSuffix}.xlsx",
+        fn ($export) => $export instanceof ManpowerSheetExport
+            && $export->collection()->all() === [[
+                1,
+                $employeeA->id_karyawan,
+                'Employee A',
+                'Organik',
+                'Produksi',
+                'Ruang A',
+                'Belum ditentukan',
+                'Hadir',
+            ]]
+    );
+
+    $this->actingAs($admin)
+        ->get(route('admin.manpower.export.all'))
+        ->assertOk();
+
+    Excel::assertDownloaded(
+        "manpower-semua-ruangan-{$dateSuffix}.xlsx",
+        function ($export) use ($employeeA, $employeeB, $departmentEmployee, $poolEmployee) {
+            if (!$export instanceof ManpowerWorkbookExport) {
+                return false;
+            }
+
+            [$summary, $details] = $export->sheets();
+
+            return $summary->collection()->all() === [
+                ['Produksi', 'Ruang A', 'Belum ditentukan', 1, 1],
+                ['HRGA', 'Ruang B', 'Belum ditentukan', 1, 0],
+                ['', 'TOTAL', '', 2, 1],
+            ]
+                && collect($details->collection()->all())->pluck(2)->all() === [
+                    'Employee A',
+                    'Employee B',
+                ]
+                && !in_array($departmentEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true)
+                && !in_array($poolEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true);
+        }
+    );
 });
 
 test('manpower displays leave type and approval status for employees by department', function () {

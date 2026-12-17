@@ -39,11 +39,17 @@
                         Lihat sebaran karyawan per ruangan dan kehadiran yang sudah terverifikasi hari ini.
                     </p>
                 </div>
-                <a href="#kelola-struktur" class="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20">
-                    <i class="fas fa-sliders"></i>
-                    Kelola struktur
-                    <i class="fas fa-arrow-down text-xs"></i>
-                </a>
+                <div class="flex shrink-0 flex-col gap-2 sm:flex-row">
+                    <a href="{{ route('admin.manpower.export.all') }}" class="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-400">
+                        <i class="fas fa-file-excel"></i>
+                        Export semua ruangan
+                    </a>
+                    <a href="#kelola-struktur" class="inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20">
+                        <i class="fas fa-sliders"></i>
+                        Kelola struktur
+                        <i class="fas fa-arrow-down text-xs"></i>
+                    </a>
+                </div>
             </div>
         </section>
 
@@ -220,6 +226,10 @@
                                         <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
                                             <div class="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400" style="width: {{ $roomAttendanceRate }}%"></div>
                                         </div>
+                                        <a href="{{ route('admin.manpower.export.room', $room) }}" class="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:border-emerald-900 dark:text-emerald-300 dark:hover:bg-emerald-950/40">
+                                            <i class="fas fa-file-excel"></i>
+                                            Export ruangan ini
+                                        </a>
                                     </div>
 
                                     <details data-preserve-open="room-employees-{{ $room->id }}" class="group border-t border-slate-100 dark:border-slate-700">
