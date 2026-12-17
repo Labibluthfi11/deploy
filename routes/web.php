@@ -33,6 +33,7 @@ Route::middleware(['auth', 'active.user', 'admin', \App\Http\Middleware\Activity
     Route::get('/manpower/rooms/{room}/export', [ManpowerController::class, 'exportRoom'])->name('admin.manpower.export.room');
     Route::post('/manpower/departments', [ManpowerController::class, 'storeDepartment'])->name('admin.manpower.departments.store');
     Route::put('/manpower/departments/{department}', [ManpowerController::class, 'updateDepartment'])->name('admin.manpower.departments.update');
+    Route::put('/manpower/departments/{department}/leader', [ManpowerController::class, 'updateDepartmentLeader'])->name('admin.manpower.departments.leader.update');
     Route::delete('/manpower/departments/{department}', [ManpowerController::class, 'destroyDepartment'])->name('admin.manpower.departments.destroy');
     Route::post('/manpower/rooms', [ManpowerController::class, 'storeRoom'])->name('admin.manpower.rooms.store');
     Route::put('/manpower/rooms/{room}', [ManpowerController::class, 'updateRoom'])->name('admin.manpower.rooms.update');

@@ -103,6 +103,7 @@ test('manpower exports a room and all active rooms with current placement and at
         'assigned_by' => $admin->id,
         'started_at' => now()->subDay(),
     ]);
+    $production->update(['leader_user_id' => $departmentEmployee->id]);
 
     Absensi::create([
         'user_id' => $employeeA->id,
@@ -125,6 +126,7 @@ test('manpower exports a room and all active rooms with current placement and at
                 'Employee A',
                 'Organik',
                 'Produksi',
+                'Department Employee',
                 'Ruang A',
                 'Belum ditentukan',
                 'Hadir',
@@ -145,15 +147,20 @@ test('manpower exports a room and all active rooms with current placement and at
             [$summary, $details] = $export->sheets();
 
             return $summary->collection()->all() === [
-                ['HRGA', 'Ruang B', 'Belum ditentukan', 1, 0, 'Employee B'],
-                ['Produksi', 'Ruang A', 'Belum ditentukan', 1, 1, 'Employee A'],
-                ['Produksi', 'Tim departemen', '', 1, 0, 'Department Employee'],
-                ['Riset', 'Belum ada ruangan aktif', '', 0, 0, 'Belum ada karyawan'],
-                ['', 'TOTAL', '', 3, 1, ''],
+                ['HRGA', 'Belum ditentukan', 'Ruang B', 'Belum ditentukan', 1, 0, 'Employee B'],
+                ['Produksi', 'Department Employee', 'Ruang A', 'Belum ditentukan', 1, 1, 'Employee A'],
+                ['Produksi', 'Department Employee', 'Tim departemen', '', 1, 0, 'Department Employee'],
+                ['Riset', 'Belum ditentukan', 'Belum ada ruangan aktif', '', 0, 0, 'Belum ada karyawan'],
+                ['', 'TOTAL', '', '', 3, 1, ''],
             ]
                 && collect($details->collection()->all())->pluck(2)->all() === [
                     'Employee B',
                     'Employee A',
+                    'Department Employee',
+                ]
+                && collect($details->collection()->all())->pluck(5)->all() === [
+                    'Belum ditentukan',
+                    'Department Employee',
                     'Department Employee',
                 ]
                 && in_array($departmentEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true)
@@ -175,12 +182,16 @@ test('manpower exports a room and all active rooms with current placement and at
             [$summary, $details] = $export->sheets();
 
             return $summary->collection()->all() === [
-                ['Produksi', 'Ruang A', 'Belum ditentukan', 1, 1, 'Employee A'],
-                ['Produksi', 'Tim departemen', '', 1, 0, 'Department Employee'],
-                ['', 'TOTAL', '', 2, 1, ''],
+                ['Produksi', 'Department Employee', 'Ruang A', 'Belum ditentukan', 1, 1, 'Employee A'],
+                ['Produksi', 'Department Employee', 'Tim departemen', '', 1, 0, 'Department Employee'],
+                ['', 'TOTAL', '', '', 2, 1, ''],
             ]
                 && collect($details->collection()->all())->pluck(2)->all() === [
                     'Employee A',
+                    'Department Employee',
+                ]
+                && collect($details->collection()->all())->pluck(5)->all() === [
+                    'Department Employee',
                     'Department Employee',
                 ]
                 && collect($details->collection()->all())->pluck(4)->unique()->all() === ['Produksi'];
@@ -291,6 +302,7 @@ test('ending employment deactivates access and preserves employee history', func
         'started_at' => now()->subDay(),
     ]);
     $room->update(['leader_user_id' => $employee->id]);
+    $department->update(['leader_user_id' => $employee->id]);
     $attendance = Absensi::create([
         'user_id' => $employee->id,
         'status' => 'hadir',
@@ -327,6 +339,7 @@ test('ending employment deactivates access and preserves employee history', func
         ->and($placement->fresh()->ended_at)->not->toBeNull()
         ->and($workAssignment->fresh()->effective_until->toDateString())->toBe($endDate)
         ->and($room->fresh()->leader_user_id)->toBeNull()
+        ->and($department->fresh()->leader_user_id)->toBeNull()
         ->and(EmployeeShiftOverride::where('user_id', $employee->id)->exists())->toBeFalse()
         ->and($employee->tokens()->count())->toBe(0)
         ->and($attendance->fresh())->not->toBeNull();
@@ -359,6 +372,7 @@ test('ending employment deactivates access and preserves employee history', func
         ->and($placement->fresh()->ended_at)->toBeNull()
         ->and($workAssignment->fresh()->effective_until)->toBeNull()
         ->and($room->fresh()->leader_user_id)->toBe($employee->id)
+        ->and($department->fresh()->leader_user_id)->toBe($employee->id)
         ->and(EmployeeShiftOverride::where('user_id', $employee->id)->whereDate('work_date', today()->addDay())->exists())->toBeTrue()
         ->and($employee->tokens()->count())->toBe(0);
 });
@@ -394,6 +408,37 @@ test('restoring employment does not overwrite assignments changed after ending e
         ->and($oldPlacement->fresh()->ended_at)->not->toBeNull()
         ->and($room->fresh()->leader_user_id)->toBe($newLeader->id)
         ->and($employee->fresh()->employment_end_snapshot)->toBeArray();
+});
+
+test('restoring employment does not overwrite a changed department leader', function () {
+    $department = Department::create(['name' => 'Department Leader Conflict']);
+    $admin = manpowerUser(['role' => 'super_admin']);
+    $employee = manpowerUser(['name' => 'Former Department Leader']);
+    $replacementLeader = manpowerUser(['name' => 'Replacement Department Leader']);
+
+    EmployeePlacement::create([
+        'user_id' => $employee->id,
+        'department_id' => $department->id,
+        'room_id' => null,
+        'assigned_by' => $admin->id,
+        'started_at' => now()->subDay(),
+    ]);
+    $department->update(['leader_user_id' => $employee->id]);
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.employees.end-employment', $employee), [
+            'employment_ended_at' => today()->toDateString(),
+        ])
+        ->assertRedirect();
+
+    $department->update(['leader_user_id' => $replacementLeader->id]);
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.employees.restore-employment', $employee))
+        ->assertSessionHasErrors('restore');
+
+    expect($employee->fresh()->is_active)->toBeFalse()
+        ->and($department->fresh()->leader_user_id)->toBe($replacementLeader->id);
 });
 
 test('restores legacy archived employee and latest placement when it is safe', function () {
@@ -489,6 +534,52 @@ test('room leaders must be assigned employees and are cleared when moved out', f
     expect($room->fresh()->leader_user_id)->toBeNull();
 });
 
+test('department leaders must be active employees in the department and clear when moved out', function () {
+    $department = Department::create(['name' => 'Produksi']);
+    $otherDepartment = Department::create(['name' => 'HRGA']);
+    $admin = manpowerUser(['role' => 'super_admin']);
+    $leader = manpowerUser(['name' => 'Department Leader']);
+    $employeeInOtherDepartment = manpowerUser(['name' => 'Other Department Employee']);
+    $inactiveEmployee = manpowerUser(['name' => 'Inactive Department Employee', 'is_active' => false]);
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.assignment', $leader), ['destination' => 'department:'.$department->id])
+        ->assertRedirect();
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.assignment', $employeeInOtherDepartment), ['destination' => 'department:'.$otherDepartment->id])
+        ->assertRedirect();
+    EmployeePlacement::create([
+        'user_id' => $inactiveEmployee->id,
+        'department_id' => $department->id,
+        'room_id' => null,
+        'assigned_by' => $admin->id,
+        'started_at' => now()->subDay(),
+    ]);
+
+    $this->put(route('admin.manpower.departments.leader.update', $department), [
+        'leader_user_id' => $employeeInOtherDepartment->id,
+    ])->assertSessionHasErrors('leader_user_id');
+    $this->put(route('admin.manpower.departments.leader.update', $department), [
+        'leader_user_id' => $inactiveEmployee->id,
+    ])->assertSessionHasErrors('leader_user_id');
+
+    $this->put(route('admin.manpower.departments.leader.update', $department), [
+        'leader_user_id' => $leader->id,
+    ])->assertRedirect();
+
+    expect($department->fresh()->leader_user_id)->toBe($leader->id);
+    $this->actingAs($admin)
+        ->get(route('admin.manpower.index'))
+        ->assertOk()
+        ->assertSee('Leader: Department Leader');
+
+    $this->actingAs($admin)
+        ->put(route('admin.manpower.assignment', $leader), ['destination' => 'department:'.$otherDepartment->id])
+        ->assertRedirect();
+
+    expect($department->fresh()->leader_user_id)->toBeNull();
+});
+
 test('deleting a room removes its placement history and returns assigned employees to the pool', function () {
     $department = Department::create(['name' => 'Produksi']);
     $room = Room::create(['department_id' => $department->id, 'name' => 'Ruang A']);
@@ -510,12 +601,14 @@ test('deleting a room removes its placement history and returns assigned employe
         'assigned_by' => $admin->id,
         'started_at' => now(),
     ]);
+    $department->update(['leader_user_id' => $employee->id]);
 
     $this->actingAs($admin)
         ->delete(route('admin.manpower.rooms.destroy', $room))
         ->assertRedirect();
 
     expect(Room::find($room->id))->toBeNull()
+        ->and($department->fresh()->leader_user_id)->toBeNull()
         ->and(EmployeePlacement::where('user_id', $employee->id)->exists())->toBeFalse()
         ->and($employee->fresh()->currentPlacement)->toBeNull()
         ->and($employee->fresh()->departemen)->toBe('Produksi');

@@ -19,22 +19,22 @@ class ManpowerWorkbookExport implements WithMultipleSheets
         return [
             new ManpowerSheetExport(
                 rows: $this->summaryRows,
-                columnHeadings: ['Departemen', 'Ruangan', 'Leader Ruangan', 'Jumlah Karyawan', 'Hadir Hari Ini', 'Daftar Anggota'],
-                widths: ['A' => 24, 'B' => 24, 'C' => 28, 'D' => 20, 'E' => 18, 'F' => 52],
-                reportTitle: 'RINGKASAN MANPOWER PER RUANGAN',
+                columnHeadings: ['Departemen', 'Leader Departemen', 'Ruangan / Tim', 'Leader Ruangan', 'Jumlah Karyawan', 'Hadir Hari Ini', 'Daftar Anggota'],
+                widths: ['A' => 24, 'B' => 28, 'C' => 24, 'D' => 28, 'E' => 20, 'F' => 18, 'G' => 52],
+                reportTitle: 'RINGKASAN MANPOWER DEPARTEMEN & RUANGAN',
                 reportSubtitle: "{$this->scopeDescription} · Kehadiran {$this->reportDate}",
                 sheetTitle: 'Ringkasan',
                 highlightLastRow: true,
-                wrapTextColumn: 'F',
+                wrapTextColumn: 'G',
             ),
             new ManpowerSheetExport(
                 rows: $this->employeeRows,
-                columnHeadings: ['No', 'ID Karyawan', 'Nama Karyawan', 'Tipe Karyawan', 'Departemen', 'Ruangan', 'Leader Ruangan', 'Status Kehadiran'],
-                widths: ['A' => 7, 'B' => 18, 'C' => 28, 'D' => 18, 'E' => 24, 'F' => 24, 'G' => 28, 'H' => 24],
+                columnHeadings: ['No', 'ID Karyawan', 'Nama Karyawan', 'Tipe Karyawan', 'Departemen', 'Leader Departemen', 'Ruangan / Tim', 'Leader Ruangan', 'Status Kehadiran'],
+                widths: ['A' => 7, 'B' => 18, 'C' => 28, 'D' => 18, 'E' => 24, 'F' => 28, 'G' => 24, 'H' => 28, 'I' => 24],
                 reportTitle: "DATA MANPOWER {$this->scopeTitle}",
                 reportSubtitle: "Karyawan dengan penempatan aktif · Status kehadiran {$this->reportDate}",
                 sheetTitle: 'Data Gabungan',
-                statusColumn: 'H',
+                statusColumn: 'I',
             ),
         ];
     }

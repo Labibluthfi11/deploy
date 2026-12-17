@@ -35,7 +35,7 @@ class ManpowerController extends Controller
         $this->ensureAdmin($request);
 
         $employees = $this->activeManpowerEmployeesQuery()
-            ->with(['currentPlacement.department', 'currentPlacement.room.department'])
+            ->with(['currentPlacement.department.leader', 'currentPlacement.room.department'])
             ->orderBy('name')
             ->get();
 
@@ -49,7 +49,10 @@ class ManpowerController extends Controller
         $presentLookup = array_fill_keys($presentUserIds, true);
         $departments = Department::query()
             ->where('is_active', true)
-            ->with(['rooms' => fn ($query) => $query->where('is_active', true)->with('leader')->orderBy('name')])
+            ->with([
+                'leader',
+                'rooms' => fn ($query) => $query->where('is_active', true)->with('leader')->orderBy('name'),
+            ])
             ->orderBy('name')
             ->get();
         $departmentIdQuery = $request->query('department_id');
@@ -59,6 +62,13 @@ class ManpowerController extends Controller
             : $departments->first()?->id;
 
         foreach ($departments as $department) {
+            $department->setRelation('leaderCandidates', $employees->filter(
+                fn (User $employee) => $employee->currentPlacement?->department_id === $department->id
+                    && ($employee->currentPlacement?->room_id === null
+                        || ($employee->currentPlacement?->room?->is_active
+                            && $employee->currentPlacement->room->department_id === $department->id))
+            )->values());
+
             $directEmployees = $employees->filter(
                 fn (User $employee) => $employee->currentPlacement?->department_id === $department->id
                     && $employee->currentPlacement?->room_id === null
@@ -120,7 +130,7 @@ class ManpowerController extends Controller
             404
         );
 
-        $room->load(['department', 'leader']);
+        $room->load(['department.leader', 'leader']);
         $employees = $this->roomEmployees($room->id);
         $attendanceStatuses = $this->attendanceStatusByUserId($employees->pluck('id'));
         $employeeRows = $this->employeeExportRows($employees, $room, $attendanceStatuses);
@@ -133,19 +143,20 @@ class ManpowerController extends Controller
         return Excel::download(
             new ManpowerSheetExport(
                 rows: $employeeRows,
-                columnHeadings: ['No', 'ID Karyawan', 'Nama Karyawan', 'Tipe Karyawan', 'Departemen', 'Ruangan', 'Leader Ruangan', 'Status Kehadiran'],
-                widths: ['A' => 7, 'B' => 18, 'C' => 28, 'D' => 18, 'E' => 24, 'F' => 24, 'G' => 28, 'H' => 24],
+                columnHeadings: ['No', 'ID Karyawan', 'Nama Karyawan', 'Tipe Karyawan', 'Departemen', 'Leader Departemen', 'Ruangan / Tim', 'Leader Ruangan', 'Status Kehadiran'],
+                widths: ['A' => 7, 'B' => 18, 'C' => 28, 'D' => 18, 'E' => 24, 'F' => 28, 'G' => 24, 'H' => 28, 'I' => 24],
                 reportTitle: 'DATA MANPOWER - '.mb_strtoupper($room->name),
                 reportSubtitle: sprintf(
-                    'Departemen: %s · Leader: %s · Karyawan: %d · Hadir: %d · %s',
+                    'Departemen: %s · Leader Departemen: %s · Leader Ruangan: %s · Karyawan: %d · Hadir: %d · %s',
                     $room->department->name,
+                    $room->department->leader?->name ?? 'Belum ditentukan',
                     $room->leader?->name ?? 'Belum ditentukan',
                     $employees->count(),
                     $presentCount,
                     $reportDate->format('d M Y')
                 ),
                 sheetTitle: 'Data Ruangan',
-                statusColumn: 'H',
+                statusColumn: 'I',
             ),
             sprintf(
                 'manpower-ruangan-%s-%s.xlsx',
@@ -197,7 +208,7 @@ class ManpowerController extends Controller
         return Room::query()
             ->where('is_active', true)
             ->whereHas('department', fn ($query) => $query->where('is_active', true))
-            ->with(['department', 'leader'])
+            ->with(['department.leader', 'leader'])
             ->orderBy('name');
     }
 
@@ -212,6 +223,7 @@ class ManpowerController extends Controller
         $departments = Department::query()
             ->where('is_active', true)
             ->when($departmentScopeId !== null, fn ($query) => $query->whereKey($departmentScopeId))
+            ->with('leader')
             ->orderBy('name')
             ->get();
         $employees = $rooms->isEmpty()
@@ -248,6 +260,7 @@ class ManpowerController extends Controller
             if ($departmentRooms->isEmpty() && $departmentTeam->isEmpty()) {
                 $summaryRows[] = [
                     $department->name,
+                    $department->leader?->name ?? 'Belum ditentukan',
                     'Belum ada ruangan aktif',
                     '',
                     0,
@@ -264,6 +277,7 @@ class ManpowerController extends Controller
                 $presentTotal += $roomPresentCount;
                 $summaryRows[] = [
                     $department->name,
+                    $department->leader?->name ?? 'Belum ditentukan',
                     $room->name,
                     $room->leader?->name ?? 'Belum ditentukan',
                     $roomEmployees->count(),
@@ -283,6 +297,7 @@ class ManpowerController extends Controller
                 $presentTotal += $teamPresentCount;
                 $summaryRows[] = [
                     $department->name,
+                    $department->leader?->name ?? 'Belum ditentukan',
                     'Tim departemen',
                     '',
                     $departmentTeam->count(),
@@ -296,7 +311,7 @@ class ManpowerController extends Controller
             }
         }
 
-        $summaryRows[] = ['', 'TOTAL', '', count($employeeRows), $presentTotal, ''];
+        $summaryRows[] = ['', 'TOTAL', '', '', count($employeeRows), $presentTotal, ''];
         $reportDate = Carbon::now('Asia/Jakarta');
 
         return Excel::download(
@@ -368,6 +383,15 @@ class ManpowerController extends Controller
                         'leader_user_id' => $room->leader_user_id,
                     ])
                     ->all(),
+                'department_leaders' => Department::query()
+                    ->where('leader_user_id', $employee->id)
+                    ->lockForUpdate()
+                    ->get(['id', 'leader_user_id'])
+                    ->map(fn (Department $department) => [
+                        'id' => $department->id,
+                        'leader_user_id' => $department->leader_user_id,
+                    ])
+                    ->all(),
                 'shift_overrides' => DB::table('employee_shift_overrides')
                     ->where('user_id', $employee->id)
                     ->whereDate('work_date', '>', $endDate->toDateString())
@@ -394,6 +418,10 @@ class ManpowerController extends Controller
                 ]));
 
             Room::query()
+                ->where('leader_user_id', $employee->id)
+                ->update(['leader_user_id' => null]);
+
+            Department::query()
                 ->where('leader_user_id', $employee->id)
                 ->update(['leader_user_id' => null]);
 
@@ -474,7 +502,7 @@ class ManpowerController extends Controller
                     'user_id' => $employee->id,
                     'employment_ended_at' => $endedDate,
                     'restored_placement_id' => $placementToRestore?->id,
-                    'manual_review_required' => ['work_assignments', 'shift_overrides', 'room_leader'],
+                    'manual_review_required' => ['work_assignments', 'shift_overrides', 'room_leader', 'department_leader'],
                 ]);
 
                 return [
@@ -557,6 +585,24 @@ class ManpowerController extends Controller
                 }
             }
 
+            foreach ($snapshot['department_leaders'] ?? [] as $leaderSnapshot) {
+                $department = Department::query()->whereKey($leaderSnapshot['id'])->lockForUpdate()->first();
+                if (! $department) {
+                    throw ValidationException::withMessages([
+                        'restore' => 'Pemulihan dibatalkan karena departemen asal sudah tidak tersedia. Periksa struktur manpower terlebih dahulu.',
+                    ]);
+                }
+
+                if (
+                    $department->leader_user_id !== null
+                    && (int) $department->leader_user_id !== (int) $leaderSnapshot['leader_user_id']
+                ) {
+                    throw ValidationException::withMessages([
+                        'restore' => 'Pemulihan dibatalkan karena leader departemen asal sudah berubah. Periksa penempatan sebelum mencoba lagi.',
+                    ]);
+                }
+            }
+
             foreach ($snapshot['shift_overrides'] ?? [] as $overrideSnapshot) {
                 $exists = DB::table('employee_shift_overrides')
                     ->where('user_id', $employee->id)
@@ -591,6 +637,13 @@ class ManpowerController extends Controller
                     ->update(['leader_user_id' => $leaderSnapshot['leader_user_id']]);
             }
 
+            foreach ($snapshot['department_leaders'] ?? [] as $leaderSnapshot) {
+                Department::query()
+                    ->whereKey($leaderSnapshot['id'])
+                    ->whereNull('leader_user_id')
+                    ->update(['leader_user_id' => $leaderSnapshot['leader_user_id']]);
+            }
+
             foreach ($snapshot['shift_overrides'] ?? [] as $overrideSnapshot) {
                 unset($overrideSnapshot['id']);
                 DB::table('employee_shift_overrides')->insert($overrideSnapshot);
@@ -609,6 +662,7 @@ class ManpowerController extends Controller
                     'placements' => count($snapshot['placements'] ?? []),
                     'work_assignments' => count($snapshot['work_assignments'] ?? []),
                     'room_leaders' => count($snapshot['room_leaders'] ?? []),
+                    'department_leaders' => count($snapshot['department_leaders'] ?? []),
                     'shift_overrides' => count($snapshot['shift_overrides'] ?? []),
                 ],
             ]);
@@ -627,7 +681,7 @@ class ManpowerController extends Controller
 
             return back()->with(
                 'status',
-                "Akun {$result['employee']->name} berhasil dipulihkan.{$placementMessage} Jadwal kerja, jadwal khusus, dan leader ruangan wajib diperiksa manual. Karyawan perlu login kembali."
+                "Akun {$result['employee']->name} berhasil dipulihkan.{$placementMessage} Jadwal kerja, jadwal khusus, serta leader ruangan dan departemen wajib diperiksa manual. Karyawan perlu login kembali."
             );
         }
 
@@ -668,6 +722,48 @@ class ManpowerController extends Controller
         });
 
         return back()->with('status', 'Nama departemen berhasil diperbarui.');
+    }
+
+    public function updateDepartmentLeader(Request $request, Department $department): RedirectResponse
+    {
+        $this->ensureAdmin($request);
+        abort_unless($department->is_active, 404);
+
+        $data = $request->validate([
+            'leader_user_id' => ['nullable', 'integer'],
+        ]);
+        $leaderId = $data['leader_user_id'] ?? null;
+
+        DB::transaction(function () use ($department, $leaderId) {
+            $lockedDepartment = Department::query()->whereKey($department->id)->lockForUpdate()->firstOrFail();
+            abort_unless($lockedDepartment->is_active, 404);
+
+            if ($leaderId !== null) {
+                $isEligibleLeader = $this->activeManpowerEmployeesQuery()
+                    ->whereKey($leaderId)
+                    ->whereHas('currentPlacement', function ($query) use ($lockedDepartment) {
+                        $query->where('department_id', $lockedDepartment->id)
+                            ->where(function ($placementQuery) {
+                                $placementQuery->whereNull('room_id')
+                                    ->orWhereHas('room', fn ($roomQuery) => $roomQuery
+                                        ->where('is_active', true)
+                                        ->where('department_id', $lockedDepartment->id)
+                                        ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_active', true)));
+                            });
+                    })
+                    ->exists();
+
+                if (! $isEligibleLeader) {
+                    throw ValidationException::withMessages([
+                        'leader_user_id' => 'Pilih karyawan aktif yang ditempatkan di departemen ini.',
+                    ]);
+                }
+            }
+
+            $lockedDepartment->update(['leader_user_id' => $leaderId]);
+        });
+
+        return back()->with('status', 'Leader departemen berhasil diperbarui.');
     }
 
     public function destroyDepartment(Request $request, Department $department): RedirectResponse
@@ -787,6 +883,16 @@ class ManpowerController extends Controller
         $this->ensureAdmin($request);
 
         DB::transaction(function () use ($room) {
+            $assignedUserIds = EmployeePlacement::query()
+                ->where('room_id', $room->id)
+                ->whereNull('ended_at')
+                ->pluck('user_id');
+
+            Department::query()
+                ->whereKey($room->department_id)
+                ->whereIn('leader_user_id', $assignedUserIds)
+                ->update(['leader_user_id' => null]);
+
             EmployeePlacement::query()
                 ->where('room_id', $room->id)
                 ->delete();
@@ -856,6 +962,13 @@ class ManpowerController extends Controller
                     ->update(['leader_user_id' => null]);
             }
 
+            if ($currentPlacement !== null && $currentPlacement->department_id !== $department?->id) {
+                Department::query()
+                    ->whereKey($currentPlacement->department_id)
+                    ->where('leader_user_id', $lockedUser->id)
+                    ->update(['leader_user_id' => null]);
+            }
+
             $now = now();
             $currentPlacement?->update(['ended_at' => $now]);
 
@@ -914,7 +1027,7 @@ class ManpowerController extends Controller
             ->whereHas('currentPlacement', fn ($query) => $query
                 ->whereNull('room_id')
                 ->whereIn('department_id', $departmentIds))
-            ->with('currentPlacement.department')
+            ->with('currentPlacement.department.leader')
             ->orderBy('name')
             ->get();
     }
@@ -964,16 +1077,21 @@ class ManpowerController extends Controller
         return $employees
             ->sortBy('name')
             ->values()
-            ->map(fn (User $employee, int $index) => [
-                $startNumber + $index,
-                $employee->id_karyawan ?: '-',
-                $employee->name,
-                ucfirst($employee->employment_type ?: '-'),
-                $room?->department->name ?? $employee->currentPlacement?->department?->name ?? '-',
-                $room?->name ?? 'Tim departemen',
-                $room ? ($room->leader?->name ?? 'Belum ditentukan') : '',
-                $attendanceStatuses[$employee->id] ?? 'Belum terverifikasi',
-            ])
+            ->map(function (User $employee, int $index) use ($room, $startNumber, $attendanceStatuses) {
+                $department = $room?->department ?? $employee->currentPlacement?->department;
+
+                return [
+                    $startNumber + $index,
+                    $employee->id_karyawan ?: '-',
+                    $employee->name,
+                    ucfirst($employee->employment_type ?: '-'),
+                    $department?->name ?? '-',
+                    $department?->leader?->name ?? 'Belum ditentukan',
+                    $room?->name ?? 'Tim departemen',
+                    $room ? ($room->leader?->name ?? 'Belum ditentukan') : '',
+                    $attendanceStatuses[$employee->id] ?? 'Belum terverifikasi',
+                ];
+            })
             ->all();
     }
 

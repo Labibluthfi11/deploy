@@ -108,6 +108,7 @@
                         <span class="min-w-0">
                             <span class="block truncate text-sm font-bold text-slate-900 dark:text-white">{{ $department->name }}</span>
                             <span class="mt-1 block text-xs text-slate-500 dark:text-slate-400">{{ $departmentTotal }} karyawan · {{ $department->rooms->count() }} ruangan</span>
+                            <span class="mt-1 block truncate text-xs text-indigo-700 dark:text-indigo-300">Leader: {{ $department->leader?->name ?? 'Belum ditentukan' }}</span>
                             <span class="mt-1 block text-xs font-medium text-emerald-700 dark:text-emerald-300">{{ $departmentPresent }} hadir</span>
                         </span>
                     </button>
@@ -404,19 +405,34 @@
                             </form>
                             <div class="max-h-72 space-y-2 overflow-y-auto pr-1">
                             @forelse ($departments as $department)
-                                <div class="flex min-w-0 items-center gap-2 rounded-xl border border-slate-100 p-2 dark:border-slate-700">
-                                    <form method="POST" action="{{ route('admin.manpower.departments.update', $department) }}" class="flex min-w-0 flex-1 items-center gap-2">
+                                <div class="space-y-2 rounded-xl border border-slate-100 p-2 dark:border-slate-700">
+                                    <div class="flex min-w-0 items-center gap-2">
+                                        <form method="POST" action="{{ route('admin.manpower.departments.update', $department) }}" class="flex min-w-0 flex-1 items-center gap-2">
+                                            @csrf
+                                            @method('PUT')
+                                            <input name="name" value="{{ $department->name }}" required maxlength="255" aria-label="Nama departemen" class="min-w-0 flex-1 rounded-lg border-slate-200 bg-white text-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800 dark:text-white">
+                                            <button class="shrink-0 rounded-lg px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-slate-700">Simpan</button>
+                                        </form>
+                                        <form method="POST" action="{{ route('admin.manpower.departments.destroy', $department) }}" data-confirm="Hapus departemen beserta semua ruangan dan riwayat penempatannya? Tindakan ini tidak dapat dibatalkan.">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" aria-label="Hapus departemen {{ $department->name }}" title="Hapus departemen dan seluruh riwayat" class="rounded-lg px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40">
+                                                <i class="fas fa-trash"></i>
+                                            </button>
+                                        </form>
+                                    </div>
+                                    <form method="POST" action="{{ route('admin.manpower.departments.leader.update', $department) }}" class="flex min-w-0 gap-2">
                                         @csrf
                                         @method('PUT')
-                                        <input name="name" value="{{ $department->name }}" required maxlength="255" aria-label="Nama departemen" class="min-w-0 flex-1 rounded-lg border-slate-200 bg-white text-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800 dark:text-white">
-                                        <button class="shrink-0 rounded-lg px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-slate-700">Simpan</button>
-                                    </form>
-                                    <form method="POST" action="{{ route('admin.manpower.departments.destroy', $department) }}" data-confirm="Hapus departemen beserta semua ruangan dan riwayat penempatannya? Tindakan ini tidak dapat dibatalkan.">
-                                        @csrf
-                                        @method('DELETE')
-                                        <button type="submit" aria-label="Hapus departemen {{ $department->name }}" title="Hapus departemen dan seluruh riwayat" class="rounded-lg px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40">
-                                            <i class="fas fa-trash"></i>
-                                        </button>
+                                        <select name="leader_user_id" aria-label="Pilih leader departemen {{ $department->name }}" class="min-w-0 flex-1 rounded-lg border-slate-200 bg-white py-2 text-xs text-slate-700 focus:border-indigo-500 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                                            <option value="" @selected(!$department->leader_user_id)>Tanpa leader</option>
+                                            @foreach ($department->leaderCandidates as $leaderCandidate)
+                                                <option value="{{ $leaderCandidate->id }}" @selected($department->leader_user_id === $leaderCandidate->id)>
+                                                    {{ $leaderCandidate->name }} · {{ $leaderCandidate->id_karyawan }}
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                        <button class="shrink-0 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700">Simpan leader</button>
                                     </form>
                                 </div>
                             @empty
