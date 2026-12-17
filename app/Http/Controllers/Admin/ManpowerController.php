@@ -2,14 +2,14 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Http\Controllers\Controller;
 use App\Exports\ManpowerSheetExport;
 use App\Exports\ManpowerWorkbookExport;
+use App\Http\Controllers\Controller;
 use App\Models\Absensi;
 use App\Models\ActivityLog;
 use App\Models\Department;
-use App\Models\EmployeeShiftOverride;
 use App\Models\EmployeePlacement;
+use App\Models\EmployeeShiftOverride;
 use App\Models\EmployeeWorkAssignment;
 use App\Models\Room;
 use App\Models\User;
@@ -135,7 +135,7 @@ class ManpowerController extends Controller
                 rows: $employeeRows,
                 columnHeadings: ['No', 'ID Karyawan', 'Nama Karyawan', 'Tipe Karyawan', 'Departemen', 'Ruangan', 'Leader Ruangan', 'Status Kehadiran'],
                 widths: ['A' => 7, 'B' => 18, 'C' => 28, 'D' => 18, 'E' => 24, 'F' => 24, 'G' => 28, 'H' => 24],
-                reportTitle: 'DATA MANPOWER - ' . mb_strtoupper($room->name),
+                reportTitle: 'DATA MANPOWER - '.mb_strtoupper($room->name),
                 reportSubtitle: sprintf(
                     'Departemen: %s · Leader: %s · Karyawan: %d · Hadir: %d · %s',
                     $room->department->name,
@@ -155,28 +155,72 @@ class ManpowerController extends Controller
         );
     }
 
+    public function exportDepartment(Request $request, Department $department): BinaryFileResponse
+    {
+        $this->ensureAdmin($request);
+        abort_unless($department->is_active, 404);
+
+        $rooms = $this->activeRoomsQuery()
+            ->where('department_id', $department->id)
+            ->get()
+            ->sortBy(fn (Room $room) => $room->name)
+            ->values();
+
+        return $this->downloadRoomsWorkbook(
+            $rooms,
+            'manpower-departemen-'.(Str::slug($department->name) ?: "department-{$department->id}"),
+            'DEPARTEMEN '.mb_strtoupper($department->name),
+            "Departemen: {$department->name}",
+            $department->id
+        );
+    }
+
     public function exportAllRooms(Request $request): BinaryFileResponse
     {
         $this->ensureAdmin($request);
 
-        $rooms = Room::query()
+        $rooms = $this->activeRoomsQuery()
+            ->get()
+            ->sortBy(fn (Room $room) => $room->department->name.'|'.$room->name)
+            ->values();
+
+        return $this->downloadRoomsWorkbook(
+            $rooms,
+            'manpower-semua-departemen',
+            'SELURUH DEPARTEMEN',
+            'Seluruh departemen dan ruangan aktif'
+        );
+    }
+
+    private function activeRoomsQuery(): Builder
+    {
+        return Room::query()
             ->where('is_active', true)
             ->whereHas('department', fn ($query) => $query->where('is_active', true))
             ->with(['department', 'leader'])
-            ->orderBy('department_id')
-            ->orderBy('name')
-            ->get();
+            ->orderBy('name');
+    }
 
-        $employees = $this->activeManpowerEmployeesQuery()
-            ->whereHas('currentPlacement', function ($query) {
-                $query->whereNotNull('room_id')
-                    ->whereHas('room', fn ($roomQuery) => $roomQuery
-                        ->where('is_active', true)
-                        ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_active', true)));
-            })
-            ->with(['currentPlacement.department', 'currentPlacement.room.department'])
-            ->orderBy('name')
-            ->get();
+    private function downloadRoomsWorkbook(
+        Collection $rooms,
+        string $filename,
+        string $scopeTitle,
+        string $scopeDescription,
+        ?int $departmentScopeId = null,
+    ): BinaryFileResponse {
+        $roomIds = $rooms->pluck('id');
+        $employees = $rooms->isEmpty()
+            ? collect()
+            : $this->activeManpowerEmployeesQuery()
+                ->whereHas('currentPlacement', function ($query) use ($roomIds) {
+                    $query->whereIn('room_id', $roomIds)
+                        ->whereHas('room', fn ($roomQuery) => $roomQuery
+                            ->where('is_active', true)
+                            ->whereHas('department', fn ($departmentQuery) => $departmentQuery->where('is_active', true)));
+                })
+                ->with(['currentPlacement.department', 'currentPlacement.room.department'])
+                ->orderBy('name')
+                ->get();
 
         $attendanceStatuses = $this->attendanceStatusByUserId($employees->pluck('id'));
         $employeesByRoom = $employees->groupBy(
@@ -198,6 +242,7 @@ class ManpowerController extends Controller
                 $room->leader?->name ?? 'Belum ditentukan',
                 $roomEmployees->count(),
                 $roomPresentCount,
+                $roomEmployees->pluck('name')->join(', ') ?: 'Belum ada karyawan',
             ];
             $employeeRows = array_merge(
                 $employeeRows,
@@ -205,12 +250,37 @@ class ManpowerController extends Controller
             );
         }
 
-        $summaryRows[] = ['', 'TOTAL', '', count($employeeRows), $presentTotal];
+        $roomDepartmentIds = $rooms->pluck('department_id')->unique()->all();
+        $departmentsWithoutRooms = Department::query()
+            ->where('is_active', true)
+            ->when($departmentScopeId !== null, fn ($query) => $query->whereKey($departmentScopeId))
+            ->when($roomDepartmentIds !== [], fn ($query) => $query->whereNotIn('id', $roomDepartmentIds))
+            ->orderBy('name')
+            ->get();
+
+        foreach ($departmentsWithoutRooms as $department) {
+            $summaryRows[] = [
+                $department->name,
+                'Belum ada ruangan aktif',
+                '—',
+                0,
+                0,
+                'Belum ada karyawan',
+            ];
+        }
+
+        $summaryRows[] = ['', 'TOTAL', '', count($employeeRows), $presentTotal, ''];
         $reportDate = Carbon::now('Asia/Jakarta');
 
         return Excel::download(
-            new ManpowerWorkbookExport($summaryRows, $employeeRows, $reportDate->format('d M Y')),
-            'manpower-semua-ruangan-' . $reportDate->format('Ymd') . '.xlsx'
+            new ManpowerWorkbookExport(
+                $summaryRows,
+                $employeeRows,
+                $reportDate->format('d M Y'),
+                $scopeTitle,
+                $scopeDescription
+            ),
+            $filename.'-'.$reportDate->format('Ymd').'.xlsx'
         );
     }
 
@@ -229,8 +299,8 @@ class ManpowerController extends Controller
             $employee = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             abort_unless(
                 $employee->is_active
-                    && !$employee->is_admin
-                    && !in_array($employee->role, self::EXCLUDED_ROLES, true),
+                    && ! $employee->is_admin
+                    && ! in_array($employee->role, self::EXCLUDED_ROLES, true),
                 404
             );
 
@@ -334,16 +404,16 @@ class ManpowerController extends Controller
         $result = DB::transaction(function () use ($user) {
             $employee = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             abort_unless(
-                !$employee->is_active
-                    && !$employee->is_admin
-                    && !in_array($employee->role, self::EXCLUDED_ROLES, true),
+                ! $employee->is_active
+                    && ! $employee->is_admin
+                    && ! in_array($employee->role, self::EXCLUDED_ROLES, true),
                 404
             );
 
             $snapshot = $employee->employment_end_snapshot;
-            if (!is_array($snapshot) || empty($snapshot['ended_at'])) {
+            if (! is_array($snapshot) || empty($snapshot['ended_at'])) {
                 $endedDate = $employee->employment_ended_at?->toDateString();
-                if (!$endedDate) {
+                if (! $endedDate) {
                     throw ValidationException::withMessages([
                         'restore' => 'Tanggal pengakhiran tidak tersedia. Periksa data karyawan sebelum memulihkan akun.',
                     ]);
@@ -354,7 +424,7 @@ class ManpowerController extends Controller
                     ->whereNull('ended_at')
                     ->exists();
                 $placementToRestore = null;
-                if (!$hasActivePlacement) {
+                if (! $hasActivePlacement) {
                     $placementToRestore = EmployeePlacement::query()
                         ->where('user_id', $employee->id)
                         ->whereDate('ended_at', $endedDate)
@@ -391,7 +461,7 @@ class ManpowerController extends Controller
                 ->where('user_id', $employee->id)
                 ->whereNull('ended_at')
                 ->exists();
-            if ($hasActivePlacement && !empty($snapshot['placements'])) {
+            if ($hasActivePlacement && ! empty($snapshot['placements'])) {
                 throw ValidationException::withMessages([
                     'restore' => 'Pemulihan dibatalkan karena karyawan sudah memiliki penempatan aktif. Periksa perubahan terbaru terlebih dahulu.',
                 ]);
@@ -404,7 +474,7 @@ class ManpowerController extends Controller
                     ->lockForUpdate()
                     ->first();
 
-                if (!$placement || $placement->ended_at?->toDateString() !== $snapshot['ended_at']) {
+                if (! $placement || $placement->ended_at?->toDateString() !== $snapshot['ended_at']) {
                     throw ValidationException::withMessages([
                         'restore' => 'Pemulihan dibatalkan karena riwayat penempatan sudah berubah. Periksa data karyawan terlebih dahulu.',
                     ]);
@@ -418,7 +488,7 @@ class ManpowerController extends Controller
                     ->lockForUpdate()
                     ->first();
 
-                if (!$assignment || $assignment->effective_until?->toDateString() !== $snapshot['ended_at']) {
+                if (! $assignment || $assignment->effective_until?->toDateString() !== $snapshot['ended_at']) {
                     throw ValidationException::withMessages([
                         'restore' => 'Pemulihan dibatalkan karena jadwal kerja sudah berubah. Periksa data karyawan terlebih dahulu.',
                     ]);
@@ -444,7 +514,7 @@ class ManpowerController extends Controller
 
             foreach ($snapshot['room_leaders'] ?? [] as $leaderSnapshot) {
                 $room = Room::query()->whereKey($leaderSnapshot['id'])->lockForUpdate()->first();
-                if (!$room) {
+                if (! $room) {
                     throw ValidationException::withMessages([
                         'restore' => 'Pemulihan dibatalkan karena ruangan asal sudah tidak tersedia. Periksa struktur manpower terlebih dahulu.',
                     ]);
@@ -672,7 +742,7 @@ class ManpowerController extends Controller
                     ->whereHas('currentPlacement', fn ($query) => $query->where('room_id', $lockedRoom->id))
                     ->exists();
 
-                if (!$isEligibleLeader) {
+                if (! $isEligibleLeader) {
                     throw ValidationException::withMessages([
                         'leader_user_id' => 'Pilih karyawan aktif yang ditempatkan di ruangan ini.',
                     ]);
@@ -710,7 +780,7 @@ class ManpowerController extends Controller
         $this->ensureAdmin($request);
 
         abort_unless(
-            $user->is_active && !in_array($user->role, self::EXCLUDED_ROLES, true),
+            $user->is_active && ! in_array($user->role, self::EXCLUDED_ROLES, true),
             404
         );
 
@@ -835,8 +905,8 @@ class ManpowerController extends Controller
             ->unique('user_id')
             ->mapWithKeys(fn (Absensi $absence) => [
                 (int) $absence->user_id => ucfirst($absence->status)
-                    . ($absence->status_approval === 'pending' ? ' · Pending' : '')
-                    . ($absence->status_approval === 'rejected' ? ' · Ditolak' : ''),
+                    .($absence->status_approval === 'pending' ? ' · Pending' : '')
+                    .($absence->status_approval === 'rejected' ? ' · Ditolak' : ''),
             ])
             ->all();
 

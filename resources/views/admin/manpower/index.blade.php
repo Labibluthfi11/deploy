@@ -42,7 +42,7 @@
                 <div class="flex shrink-0 flex-col gap-2 sm:flex-row">
                     <a href="{{ route('admin.manpower.export.all') }}" class="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-400">
                         <i class="fas fa-file-excel"></i>
-                        Export semua ruangan
+                        Export semua departemen &amp; ruangan
                     </a>
                     <a href="#kelola-struktur" class="inline-flex items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/20">
                         <i class="fas fa-sliders"></i>
@@ -116,6 +116,16 @@
 
             @forelse ($departments as $department)
                 <div data-department-panel="{{ $department->id }}" @if ($selectedDepartmentId !== $department->id) hidden @endif class="space-y-4">
+                    <div class="flex flex-col gap-3 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-4 dark:border-indigo-900/60 dark:bg-indigo-950/30 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <p class="text-sm font-bold text-slate-900 dark:text-white">{{ $department->name }}</p>
+                            <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">Unduh ringkasan ruangan dan daftar nama karyawan di departemen ini.</p>
+                        </div>
+                        <a href="{{ route('admin.manpower.export.department', $department) }}" class="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-700">
+                            <i class="fas fa-file-excel"></i>
+                            Export departemen ini
+                        </a>
+                    </div>
                     @if ($department->directEmployees->isNotEmpty())
                         <details data-preserve-open="department-employees-{{ $department->id }}" class="group overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
                             <summary class="flex cursor-pointer list-none items-center justify-between gap-3 bg-slate-50 px-4 py-3 dark:bg-slate-900/50 [&::-webkit-details-marker]:hidden">

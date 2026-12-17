@@ -1,16 +1,16 @@
 <?php
 
+use App\Exports\ManpowerSheetExport;
+use App\Exports\ManpowerWorkbookExport;
 use App\Models\Absensi;
 use App\Models\Department;
-use App\Models\EmployeeShiftOverride;
 use App\Models\EmployeePlacement;
+use App\Models\EmployeeShiftOverride;
 use App\Models\EmployeeWorkAssignment;
 use App\Models\PayScheme;
 use App\Models\Room;
 use App\Models\User;
 use App\Models\WorkShift;
-use App\Exports\ManpowerSheetExport;
-use App\Exports\ManpowerWorkbookExport;
 use Maatwebsite\Excel\Facades\Excel;
 
 function manpowerUser(array $attributes = []): User
@@ -19,10 +19,10 @@ function manpowerUser(array $attributes = []): User
     $sequence++;
 
     return User::create(array_merge([
-        'name' => 'Manpower User ' . $sequence,
-        'email' => 'manpower' . $sequence . '@example.com',
+        'name' => 'Manpower User '.$sequence,
+        'email' => 'manpower'.$sequence.'@example.com',
         'password' => 'password',
-        'id_karyawan' => 'MP-' . $sequence,
+        'id_karyawan' => 'MP-'.$sequence,
         'departemen' => 'Produksi',
         'employment_type' => 'organik',
         'work_location' => 'produksi',
@@ -77,6 +77,7 @@ test('manpower exports a room and all active rooms with current placement and at
 
     $production = Department::create(['name' => 'Produksi']);
     $office = Department::create(['name' => 'HRGA']);
+    Department::create(['name' => 'Riset']);
     $roomA = Room::create(['department_id' => $production->id, 'name' => 'Ruang A']);
     $roomB = Room::create(['department_id' => $office->id, 'name' => 'Ruang B']);
     $admin = manpowerUser(['role' => 'super_admin']);
@@ -135,25 +136,47 @@ test('manpower exports a room and all active rooms with current placement and at
         ->assertOk();
 
     Excel::assertDownloaded(
-        "manpower-semua-ruangan-{$dateSuffix}.xlsx",
-        function ($export) use ($employeeA, $employeeB, $departmentEmployee, $poolEmployee) {
-            if (!$export instanceof ManpowerWorkbookExport) {
+        "manpower-semua-departemen-{$dateSuffix}.xlsx",
+        function ($export) use ($departmentEmployee, $poolEmployee) {
+            if (! $export instanceof ManpowerWorkbookExport) {
                 return false;
             }
 
             [$summary, $details] = $export->sheets();
 
             return $summary->collection()->all() === [
-                ['Produksi', 'Ruang A', 'Belum ditentukan', 1, 1],
-                ['HRGA', 'Ruang B', 'Belum ditentukan', 1, 0],
-                ['', 'TOTAL', '', 2, 1],
+                ['HRGA', 'Ruang B', 'Belum ditentukan', 1, 0, 'Employee B'],
+                ['Produksi', 'Ruang A', 'Belum ditentukan', 1, 1, 'Employee A'],
+                ['Riset', 'Belum ada ruangan aktif', '—', 0, 0, 'Belum ada karyawan'],
+                ['', 'TOTAL', '', 2, 1, ''],
             ]
                 && collect($details->collection()->all())->pluck(2)->all() === [
-                    'Employee A',
                     'Employee B',
+                    'Employee A',
                 ]
-                && !in_array($departmentEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true)
-                && !in_array($poolEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true);
+                && ! in_array($departmentEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true)
+                && ! in_array($poolEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true);
+        }
+    );
+
+    $this->actingAs($admin)
+        ->get(route('admin.manpower.export.department', $production))
+        ->assertOk();
+
+    Excel::assertDownloaded(
+        "manpower-departemen-produksi-{$dateSuffix}.xlsx",
+        function ($export) {
+            if (! $export instanceof ManpowerWorkbookExport) {
+                return false;
+            }
+
+            [$summary, $details] = $export->sheets();
+
+            return $summary->collection()->all() === [
+                ['Produksi', 'Ruang A', 'Belum ditentukan', 1, 1, 'Employee A'],
+                ['', 'TOTAL', '', 1, 1, ''],
+            ]
+                && collect($details->collection()->all())->pluck(4)->unique()->all() === ['Produksi'];
         }
     );
 });
@@ -211,18 +234,18 @@ test('moving an employee preserves old room history and keeps one active placeme
     $employee = manpowerUser();
 
     $this->actingAs($admin)
-        ->put(route('admin.manpower.assignment', $employee), ['destination' => 'room:' . $roomA->id])
+        ->put(route('admin.manpower.assignment', $employee), ['destination' => 'room:'.$roomA->id])
         ->assertRedirect();
 
     $firstAssignment = EmployeePlacement::where('user_id', $employee->id)->firstOrFail();
     expect($firstAssignment->ended_at)->toBeNull();
 
     $this->actingAs($admin)
-        ->put(route('admin.manpower.assignment', $employee), ['destination' => 'room:' . $roomB->id])
+        ->put(route('admin.manpower.assignment', $employee), ['destination' => 'room:'.$roomB->id])
         ->assertRedirect();
 
     $this->actingAs($admin)
-        ->put(route('admin.manpower.assignment', $employee), ['destination' => 'department:' . $department->id])
+        ->put(route('admin.manpower.assignment', $employee), ['destination' => 'department:'.$department->id])
         ->assertRedirect();
 
     expect(EmployeePlacement::where('user_id', $employee->id)->count())->toBe(3)
@@ -421,7 +444,7 @@ test('department-only placements are counted without requiring a room', function
     $employee = manpowerUser();
 
     $this->actingAs($admin)
-        ->put(route('admin.manpower.assignment', $employee), ['destination' => 'department:' . $department->id])
+        ->put(route('admin.manpower.assignment', $employee), ['destination' => 'department:'.$department->id])
         ->assertRedirect();
 
     $this->actingAs($admin)
@@ -440,7 +463,7 @@ test('room leaders must be assigned employees and are cleared when moved out', f
     $unassignedEmployee = manpowerUser();
 
     $this->actingAs($admin)
-        ->put(route('admin.manpower.assignment', $leader), ['destination' => 'room:' . $room->id])
+        ->put(route('admin.manpower.assignment', $leader), ['destination' => 'room:'.$room->id])
         ->assertRedirect();
 
     $this->put(route('admin.manpower.rooms.leader.update', $room), [

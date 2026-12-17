@@ -28,8 +28,8 @@ class ManpowerSheetExport extends DefaultValueBinder implements FromCollection, 
         private readonly string $sheetTitle,
         private readonly bool $highlightLastRow = false,
         private readonly ?string $statusColumn = null,
-    ) {
-    }
+        private readonly ?string $wrapTextColumn = null,
+    ) {}
 
     public function collection(): Collection
     {
@@ -128,6 +128,12 @@ class ManpowerSheetExport extends DefaultValueBinder implements FromCollection, 
                     ]);
                 }
             }
+        }
+
+        if ($this->wrapTextColumn !== null && $lastRow > 3) {
+            $sheet->getStyle("{$this->wrapTextColumn}4:{$this->wrapTextColumn}{$lastRow}")
+                ->getAlignment()
+                ->setWrapText(true);
         }
 
         $sheet->setAutoFilter("A3:{$lastColumn}{$lastRow}");
