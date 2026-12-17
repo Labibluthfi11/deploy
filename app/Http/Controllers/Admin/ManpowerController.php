@@ -743,7 +743,7 @@ class ManpowerController extends Controller
                     ->whereKey($leaderId)
                     ->whereHas('currentPlacement', function ($query) use ($lockedDepartment) {
                         $query->where('department_id', $lockedDepartment->id)
-                            ->where(function ($placementQuery) {
+                            ->where(function ($placementQuery) use ($lockedDepartment) {
                                 $placementQuery->whereNull('room_id')
                                     ->orWhereHas('room', fn ($roomQuery) => $roomQuery
                                         ->where('is_active', true)
