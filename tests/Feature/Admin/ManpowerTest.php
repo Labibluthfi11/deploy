@@ -147,14 +147,16 @@ test('manpower exports a room and all active rooms with current placement and at
             return $summary->collection()->all() === [
                 ['HRGA', 'Ruang B', 'Belum ditentukan', 1, 0, 'Employee B'],
                 ['Produksi', 'Ruang A', 'Belum ditentukan', 1, 1, 'Employee A'],
-                ['Riset', 'Belum ada ruangan aktif', '—', 0, 0, 'Belum ada karyawan'],
-                ['', 'TOTAL', '', 2, 1, ''],
+                ['Produksi', 'Tim departemen', '', 1, 0, 'Department Employee'],
+                ['Riset', 'Belum ada ruangan aktif', '', 0, 0, 'Belum ada karyawan'],
+                ['', 'TOTAL', '', 3, 1, ''],
             ]
                 && collect($details->collection()->all())->pluck(2)->all() === [
                     'Employee B',
                     'Employee A',
+                    'Department Employee',
                 ]
-                && ! in_array($departmentEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true)
+                && in_array($departmentEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true)
                 && ! in_array($poolEmployee->name, collect($details->collection()->all())->pluck(2)->all(), true);
         }
     );
@@ -174,8 +176,13 @@ test('manpower exports a room and all active rooms with current placement and at
 
             return $summary->collection()->all() === [
                 ['Produksi', 'Ruang A', 'Belum ditentukan', 1, 1, 'Employee A'],
-                ['', 'TOTAL', '', 1, 1, ''],
+                ['Produksi', 'Tim departemen', '', 1, 0, 'Department Employee'],
+                ['', 'TOTAL', '', 2, 1, ''],
             ]
+                && collect($details->collection()->all())->pluck(2)->all() === [
+                    'Employee A',
+                    'Department Employee',
+                ]
                 && collect($details->collection()->all())->pluck(4)->unique()->all() === ['Produksi'];
         }
     );

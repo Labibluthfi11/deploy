@@ -209,6 +209,11 @@ class ManpowerController extends Controller
         ?int $departmentScopeId = null,
     ): BinaryFileResponse {
         $roomIds = $rooms->pluck('id');
+        $departments = Department::query()
+            ->where('is_active', true)
+            ->when($departmentScopeId !== null, fn ($query) => $query->whereKey($departmentScopeId))
+            ->orderBy('name')
+            ->get();
         $employees = $rooms->isEmpty()
             ? collect()
             : $this->activeManpowerEmployeesQuery()
@@ -221,52 +226,74 @@ class ManpowerController extends Controller
                 ->with(['currentPlacement.department', 'currentPlacement.room.department'])
                 ->orderBy('name')
                 ->get();
+        $departmentEmployees = $this->departmentTeamEmployees($departments->pluck('id'));
 
-        $attendanceStatuses = $this->attendanceStatusByUserId($employees->pluck('id'));
+        $allEmployees = $employees->concat($departmentEmployees);
+        $attendanceStatuses = $this->attendanceStatusByUserId($allEmployees->pluck('id'));
         $employeesByRoom = $employees->groupBy(
             fn (User $employee) => $employee->currentPlacement->room_id
         );
+        $departmentEmployeesByDepartment = $departmentEmployees->groupBy(
+            fn (User $employee) => $employee->currentPlacement->department_id
+        );
+        $roomsByDepartment = $rooms->groupBy('department_id');
         $summaryRows = [];
         $employeeRows = [];
         $presentTotal = 0;
 
-        foreach ($rooms as $room) {
-            $roomEmployees = $employeesByRoom->get($room->id, collect());
-            $roomPresentCount = $roomEmployees->filter(
-                fn (User $employee) => ($attendanceStatuses[$employee->id] ?? null) === 'Hadir'
-            )->count();
-            $presentTotal += $roomPresentCount;
-            $summaryRows[] = [
-                $room->department->name,
-                $room->name,
-                $room->leader?->name ?? 'Belum ditentukan',
-                $roomEmployees->count(),
-                $roomPresentCount,
-                $roomEmployees->pluck('name')->join(', ') ?: 'Belum ada karyawan',
-            ];
-            $employeeRows = array_merge(
-                $employeeRows,
-                $this->employeeExportRows($roomEmployees, $room, $attendanceStatuses, count($employeeRows) + 1)
-            );
-        }
+        foreach ($departments as $department) {
+            $departmentRooms = $roomsByDepartment->get($department->id, collect());
+            $departmentTeam = $departmentEmployeesByDepartment->get($department->id, collect());
 
-        $roomDepartmentIds = $rooms->pluck('department_id')->unique()->all();
-        $departmentsWithoutRooms = Department::query()
-            ->where('is_active', true)
-            ->when($departmentScopeId !== null, fn ($query) => $query->whereKey($departmentScopeId))
-            ->when($roomDepartmentIds !== [], fn ($query) => $query->whereNotIn('id', $roomDepartmentIds))
-            ->orderBy('name')
-            ->get();
+            if ($departmentRooms->isEmpty() && $departmentTeam->isEmpty()) {
+                $summaryRows[] = [
+                    $department->name,
+                    'Belum ada ruangan aktif',
+                    '',
+                    0,
+                    0,
+                    'Belum ada karyawan',
+                ];
+            }
 
-        foreach ($departmentsWithoutRooms as $department) {
-            $summaryRows[] = [
-                $department->name,
-                'Belum ada ruangan aktif',
-                '—',
-                0,
-                0,
-                'Belum ada karyawan',
-            ];
+            foreach ($departmentRooms as $room) {
+                $roomEmployees = $employeesByRoom->get($room->id, collect());
+                $roomPresentCount = $roomEmployees->filter(
+                    fn (User $employee) => ($attendanceStatuses[$employee->id] ?? null) === 'Hadir'
+                )->count();
+                $presentTotal += $roomPresentCount;
+                $summaryRows[] = [
+                    $department->name,
+                    $room->name,
+                    $room->leader?->name ?? 'Belum ditentukan',
+                    $roomEmployees->count(),
+                    $roomPresentCount,
+                    $roomEmployees->pluck('name')->join(', ') ?: 'Belum ada karyawan',
+                ];
+                $employeeRows = array_merge(
+                    $employeeRows,
+                    $this->employeeExportRows($roomEmployees, $room, $attendanceStatuses, count($employeeRows) + 1)
+                );
+            }
+
+            if ($departmentTeam->isNotEmpty()) {
+                $teamPresentCount = $departmentTeam->filter(
+                    fn (User $employee) => ($attendanceStatuses[$employee->id] ?? null) === 'Hadir'
+                )->count();
+                $presentTotal += $teamPresentCount;
+                $summaryRows[] = [
+                    $department->name,
+                    'Tim departemen',
+                    '',
+                    $departmentTeam->count(),
+                    $teamPresentCount,
+                    $departmentTeam->pluck('name')->join(', '),
+                ];
+                $employeeRows = array_merge(
+                    $employeeRows,
+                    $this->employeeExportRows($departmentTeam, null, $attendanceStatuses, count($employeeRows) + 1)
+                );
+            }
         }
 
         $summaryRows[] = ['', 'TOTAL', '', count($employeeRows), $presentTotal, ''];
@@ -877,6 +904,21 @@ class ManpowerController extends Controller
             ->get();
     }
 
+    private function departmentTeamEmployees(Collection $departmentIds): Collection
+    {
+        if ($departmentIds->isEmpty()) {
+            return collect();
+        }
+
+        return $this->activeManpowerEmployeesQuery()
+            ->whereHas('currentPlacement', fn ($query) => $query
+                ->whereNull('room_id')
+                ->whereIn('department_id', $departmentIds))
+            ->with('currentPlacement.department')
+            ->orderBy('name')
+            ->get();
+    }
+
     private function attendanceStatusByUserId(iterable $userIds): array
     {
         $userIds = collect($userIds)->map(fn ($id) => (int) $id)->all();
@@ -915,7 +957,7 @@ class ManpowerController extends Controller
 
     private function employeeExportRows(
         Collection $employees,
-        Room $room,
+        ?Room $room,
         array $attendanceStatuses,
         int $startNumber = 1,
     ): array {
@@ -927,9 +969,9 @@ class ManpowerController extends Controller
                 $employee->id_karyawan ?: '-',
                 $employee->name,
                 ucfirst($employee->employment_type ?: '-'),
-                $room->department->name,
-                $room->name,
-                $room->leader?->name ?? 'Belum ditentukan',
+                $room?->department->name ?? $employee->currentPlacement?->department?->name ?? '-',
+                $room?->name ?? 'Tim departemen',
+                $room ? ($room->leader?->name ?? 'Belum ditentukan') : '',
                 $attendanceStatuses[$employee->id] ?? 'Belum terverifikasi',
             ])
             ->all();
